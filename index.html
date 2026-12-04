@@ -118,6 +118,53 @@ table.t tr.hours td{color:var(--muted);background:#FBFBFD}
 .linecode{font-size:11.5px;color:var(--muted);white-space:nowrap}
 .linecode.over{color:var(--bad);font-weight:700}
 .linecode.none{color:#B7791F}
+.overtag.warn{background:var(--plan-bg);color:var(--plan)}
+button.linecode{border:0;background:none;padding:0;cursor:pointer;font:inherit;font-size:11.5px;text-decoration:underline dotted;text-underline-offset:2px}
+.linecode.bchip.info{color:var(--ok)}
+.linecode.bchip.warn{color:var(--plan);font-weight:700}
+.linecode.bchip.over{color:var(--bad);font-weight:700}
+.budrule{padding:9px 12px;font-size:13.5px;background:#EEF4FC;color:#0D4F8B;border-bottom:1px solid var(--line)}
+.budrule small{color:var(--muted)}
+.budper{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 12px 0}
+.budper small{color:var(--muted);font-size:12.5px}
+.budline{margin:8px 12px 0;padding:8px 10px;border-radius:8px;font-size:13.5px;line-height:1.4;background:#F7F8FB;border-left:3px solid var(--line)}
+.budline.info{background:var(--ok-bg);border-left-color:var(--ok);color:#0B3F70}
+.budline.warn{background:var(--plan-bg);border-left-color:#E0A100;color:#5C4708}
+.budline.over{background:var(--bad-bg);border-left-color:var(--bad);color:var(--bad)}
+.budline .budtip{display:block;margin-top:3px;color:var(--ink);font-size:13px}
+.budlist{padding:0 0 10px}
+.budlive{margin:0 0 4px;padding-bottom:10px;border-top:1px dashed var(--line);background:#FCFCFE}
+.budlivehead{padding:9px 12px 0;font-weight:700;font-size:13.5px}
+.budlivehead small{font-weight:400;color:var(--muted)}
+table.budt{margin-top:10px}
+table.budt th:first-child,table.budt td:first-child{max-width:210px;min-width:150px}
+table.budt td.brule{text-align:left;white-space:normal;min-width:200px;max-width:320px;font-size:12.5px;color:var(--muted)}
+table.budt td.brule.info{color:var(--ok)}
+table.budt td.brule.warn{color:var(--plan);font-weight:600}
+table.budt td.brule.over{color:var(--bad);font-weight:700}
+table.budt td small{color:var(--muted);font-size:11.5px}
+table.budt tr.bhead td{background:#F7F8FB;font-weight:600}
+table.budt tr.bhead td:first-child{background:#F7F8FB}
+table.budt tr.bhead.over td:first-child,table.budt tr.bline.over td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
+table.budt tr.bhead.warn td:first-child,table.budt tr.bline.warn td:first-child{box-shadow:inset 3px 0 0 #E0A100}
+table.budt tr.btot td{border-top:2px solid var(--line);background:#fff}
+.bhbtn,.blbtn{border:0;background:none;padding:0;margin:0;font:inherit;color:inherit;cursor:pointer;text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;min-height:24px}
+.blbtn{padding-left:14px;color:var(--ink)}
+.blbtn:hover,.bhbtn:hover{color:var(--blue)}
+.bsrc{color:#B7791F !important}
+table.budt tr.bcard td{position:static;text-align:left;white-space:normal;max-width:none;background:#FBFCFE;padding:0;border-right:0}
+.bcardin{padding:10px 12px 12px;font-size:13.5px;line-height:1.45;max-width:min(680px,92vw);position:sticky;left:0}
+.bcalc{margin-bottom:6px}
+.bmons{display:flex;flex-wrap:wrap;gap:4px 6px;margin:6px 0}
+.bmons span{font-size:12px;padding:2px 7px;border-radius:999px;background:var(--paid-bg);color:var(--paid);white-space:nowrap}
+.bmons span.p{background:var(--plan-bg);color:var(--plan)}
+.bsrcline{color:var(--muted);font-size:12.5px;margin:4px 0}
+.bnote{margin-top:6px;padding:8px 10px;background:#fff;border:1px solid var(--line);border-radius:8px;max-height:220px;overflow:auto;font-size:13px}
+.bfc{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:10px}
+.bfc label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted)}
+.bfc input{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;width:170px;min-height:40px}
+.budnotes{padding:10px 12px 0}
+@media(min-width:900px){table.budt th:first-child,table.budt td:first-child{max-width:440px}table.budt td.brule{max-width:420px}}
 .overblock{border-color:#E7B4B4}
 .overblock>h2{background:var(--bad-bg);color:var(--bad)}
 table.t tr.overrow td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
@@ -263,7 +310,7 @@ table.t td.over{color:var(--bad);font-weight:700}
 </div>
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=1.12.0"></script>
+<script src="app.js?v=1.13.0"></script>
 <script src="https://accounts.google.com/gsi/client" async></script>
 </body>
 </html>
