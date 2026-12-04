@@ -1,4 +1,6 @@
 /* Фінсистема ЦППР — сторінка. Даних і адрес команди тут немає: усе приходить із сервера після входу.
+   Версія 1.13.0 — 04.12.2026: бюджет проєкту за розділами і правилом донора (картка проєкту), картка статті з розрахунком
+     і обґрунтуванням, очікувана сума для статей без прогнозу; у «Місяці» — підказка, що зміниться в бюджеті від правки гонорару.
    Версія 1.12.0 — 26.11.2026: коментувати будь-яку виплату можуть усі члени правління; керівники проєктів — у своїх.
    Версія 1.11.0 — 26.11.2026: зарплату штатних (ЗП) підтверджують лише адмін (виконавчий директор) і фінанси; членам правління
      й керівникам проєктів «Підтвердити години» її не рахує, під кнопкою — пояснення.
@@ -43,7 +45,7 @@
   var R = { id: 0, year: 1, month: 2, person: 3, project: 4, rate: 5, hours: 6, sum: 7, status: 8, paid: 9, kind: 10, note: 11, line: 12, noteBy: 13, noteAt: 14 };
 
   var D = null;            // дані з сервера — лише в пам'яті сторінки
-  var S = { sort: {}, listSort: { people: "name", projects: "sum" }, tab: "month", year: 0, month: 0, fLead: "", fProject: "", fPerson: "", fDir: "", dirEdit: false, person: "", project: "", q: "", open: {}, noteOpen: {}, mxOn: false, mxAdd: {} };
+  var S = { sort: {}, listSort: { people: "name", projects: "sum" }, tab: "month", year: 0, month: 0, fLead: "", fProject: "", fPerson: "", fDir: "", dirEdit: false, person: "", project: "", q: "", open: {}, noteOpen: {}, mxOn: false, mxAdd: {}, budPer: {}, budOpen: {}, budLine: "" };
   var dirty = {}, mx = {};          // dirty: id рядка → {mode: "hours"|"sum", hours, sum, rate}; mx: «рік|місяць|людина|проєкт» → сума з картки
   var busy = false;
 
@@ -221,7 +223,7 @@
   // Перевищення за статтями для набору проєктів
   function overBlock(codes) {
     var items = [];
-    codes.forEach(function (c) { lineUse(c).over.forEach(function (s) { items.push({ c: c, s: s }); }); });
+    codes.forEach(function (c) { if (!hasBud(c)) lineUse(c).over.forEach(function (s) { items.push({ c: c, s: s }); }); });
     if (!items.length) return "";
     items.sort(function (a, b) { return a.s.left - b.s.left; });
     return '<div class="block overblock"><h2>Перевищення бюджету <small>статей: ' + items.length + '</small></h2><div class="tw"><table class="t"><thead><tr><th>Проєкт і стаття</th><th>Бюджет</th><th>Оплачено й заплановано</th><th>Перевищення</th><th>Хто</th></tr></thead><tbody>' +
@@ -229,6 +231,301 @@
         return '<tr><td><button class="plink" type="button" data-act="project" data-v="' + esc(x.c) + '">' + esc(x.c) + '</button> ' + esc(x.s.l.code) + " " + esc(x.s.l.name) + '</td><td>' + money(x.s.budget) +
           '</td><td>' + money(x.s.used) + '</td><td class="over">' + money(-x.s.left) + '</td><td>' + esc(Object.keys(x.s.people).sort(uk).join(", ")) + '</td></tr>';
       }).join("") + '</tbody></table></div></div>';
+  }
+
+  // ── Бюджет проєкту і правила донора (1.13) ────────────
+  // Бюджет — з файлу бюджету проєкту (аркуш «Бюджет» системи): минулі місяці — факт із файлу, майбутні гонорари —
+  // виплати, заплановані в системі, решта статей — прогноз із файлу або внесений тут. Відхилення оцінюється за правилом донора.
+  /*BUD-CORE-START*/
+  function budYm(r) { return r[R.year] + "-" + (r[R.month] < 10 ? "0" : "") + r[R.month]; }
+  function budIx(P) {
+    if (P._ix) return P._ix;
+    var code = {}, person = {};
+    P.lines.forEach(function (l) { code[l.c] = l; (l.people || []).forEach(function (n) { (person[n] = person[n] || []).push(l); }); });
+    return (P._ix = { code: code, person: person });
+  }
+  // До яких статей належить виплата: за кодом статті в рядку; якщо коду немає або стаття «чужа» — за прізвищем у статті
+  function budRowLines(P, r) {
+    var ix = budIx(P), byP = ix.person[r[R.person]] || [], l = r[R.line] ? ix.code[r[R.line]] : null;
+    if (l && (!(l.people || []).length || l.people.indexOf(r[R.person]) >= 0 || !byP.length)) return [{ l: l, w: 1 }];
+    if (!byP.length) return [];
+    var tb = byP.reduce(function (a, x) { return a + (x.b || 0); }, 0);
+    return byP.map(function (x) { return { l: x, w: tb ? (x.b || 0) / tb : 1 / byP.length }; });
+  }
+  // Виплата (грн, штатним — «на руки») → витрата бюджету у валюті бюджету
+  function budCost(P, l, r) { return (r[R.sum] || 0) * (l.k || (r[R.kind] === "ЗП" ? P.staffCoef : 1)) / (P.rate || 1); }
+  function budPeriods(P) {
+    if (P.period !== "year") return [];
+    var ys = {};
+    P.lines.forEach(function (l) { Object.keys(l.y || {}).forEach(function (y) { ys[y] = 1; }); });
+    return Object.keys(ys).sort();
+  }
+  // Розрахунок бюджету за період (per: рік «2026» або "" — весь проєкт). rows — рядки реєстру (можна з незбереженими змінами).
+  // exp — «люди»-витрати (Офіс, Інтернет): для них прогноз береться з файлу бюджету, а з реєстру — лише місяці, яких у файлі немає.
+  function budCore(P, fcs, rows, per, exp) {
+    per = per || ""; exp = exp || {};
+    var ft = P.fact || "0000-00", tol = P.cur === "UAH" ? 1 : 0.5;
+    var inPer = function (ym) { return !per || ym.slice(0, 4) === per; };
+    var reg = {}, regAny = {}, regExp = {}, un = 0, out = 0, who = {};
+    rows.forEach(function (r) {
+      if (r[R.project] !== P.project || !r[R.sum]) return;
+      var ym = budYm(r), ls = budRowLines(P, r), raw = (r[R.sum] || 0) * (r[R.kind] === "ЗП" ? P.staffCoef : 1) / (P.rate || 1);
+      if ((P.from && ym < P.from) || (P.to && ym > P.to)) { if (ym > ft && (!per || P.period !== "year" || inPer(ym))) out += raw; return; } // поза строком бюджету
+      if (!ls.length) { if (ym > ft && inPer(ym)) un += raw; return; }
+      ls.forEach(function (x) {
+        var isExp = !!exp[r[R.person]];
+        if (!isExp) regAny[x.l.c] = 1;
+        (who[x.l.c] = who[x.l.c] || {})[r[R.person]] = 1;
+        var o = isExp ? (regExp[x.l.c] || (regExp[x.l.c] = {})) : (reg[x.l.c] || (reg[x.l.c] = {}));
+        o[ym] = (o[ym] || 0) + budCost(P, x.l, r) * x.w;
+      });
+    });
+    var fc = {};
+    (fcs || []).forEach(function (f) { if (f.project === P.project && (f.period || "") === per) fc[f.code] = f; });
+    var heads = {}, order = [];
+    P.heads.forEach(function (h) { heads[h[0]] = { code: h[0], name: h[1], b: 0, fact: 0, plan: 0, total: 0, dev: 0, noplan: 0, lvl: 0, msg: "", lines: [] }; order.push(h[0]); });
+    P.lines.forEach(function (l) {
+      var b = per ? ((l.y || {})[per] || 0) : (l.b || 0), fact = 0, plan = 0, byReg = !!regAny[l.c], rg = reg[l.c] || {}, mon = {};
+      Object.keys(l.m || {}).forEach(function (ym) {
+        if (!inPer(ym)) return;
+        var v = l.m[ym];
+        if (ym <= ft) { var f0 = v === null ? (rg[ym] || 0) : v; fact += f0; if (f0) mon[ym] = f0; }
+        else if (!byReg && v) { plan += v; mon[ym] = v; }
+      });
+      if (byReg) Object.keys(rg).forEach(function (ym) { if (ym > ft && inPer(ym)) { plan += rg[ym]; mon[ym] = (mon[ym] || 0) + rg[ym]; } });
+      else Object.keys(regExp[l.c] || {}).forEach(function (ym) { if (ym > ft && inPer(ym) && !mon[ym]) { plan += regExp[l.c][ym]; mon[ym] = regExp[l.c][ym]; } });
+      var f = fc[l.c], src = byReg ? "reg" : "file", cand = false;
+      if (f && !byReg) { plan = Math.max(f.amount - fact, 0); src = "manual"; }
+      else if (!byReg && !(l.people || []).length && plan < tol && fact < b * 0.999 && (!per || per >= ft.slice(0, 4))) cand = true;
+      var x = { l: l, b: b, fact: fact, plan: plan, total: fact + plan, dev: 0, src: src, cand: cand, mon: mon, fc: f || null, who: Object.keys(who[l.c] || {}), lvl: 0, msg: "" };
+      var h = heads[l.h] || (heads[l.h] = { code: l.h, name: l.h, b: 0, fact: 0, plan: 0, total: 0, dev: 0, noplan: 0, lvl: 0, msg: "", lines: [] }, order.push(l.h), heads[l.h]);
+      h.lines.push(x);
+    });
+    var list = order.map(function (k) { return heads[k]; }).filter(function (h) { return h.lines.length; });
+    var tot = { b: 0, fact: 0, plan: 0, total: 0, dev: 0, noplan: 0 };
+    list.forEach(function (h) {
+      // Якщо в розділі немає жодного прогнозу з файлу — вважаємо, що бюджет його статей буде витрачено («без прогнозу»).
+      // Якщо прогноз у розділі є — порожня стаття означає нуль.
+      var filePlan = h.lines.some(function (x) { return x.src === "file" && x.plan > tol; });
+      h.lines.forEach(function (x) {
+        if (x.cand && !filePlan) { x.plan = x.b - x.fact; x.total = x.b; x.src = "assumed"; h.noplan += x.plan; }
+        x.dev = x.total - x.b;
+        h.b += x.b; h.fact += x.fact; h.plan += x.plan; h.total += x.total;
+      });
+      h.dev = h.total - h.b; tot.b += h.b; tot.fact += h.fact; tot.plan += h.plan; tot.total += h.total; tot.noplan += h.noplan;
+    });
+    tot.dev = tot.total - tot.b;
+    var res = { P: P, per: per, heads: list, tot: tot, un: un, out: out, tol: tol, alerts: [], worst: 0, changes: null };
+    var up = function (o, lvl, msg) { if (lvl > o.lvl || (lvl === o.lvl && !o.msg)) { o.lvl = lvl; o.msg = msg; } };
+    var has = function (arr, k) { return (arr || []).indexOf(k) >= 0; };
+    var n0 = function (v) { return String(Math.round(Math.abs(v))).replace(/\B(?=(\d{3})+(?!\d))/g, " "); };
+    var pc = function (v, base) { return base ? String(Math.round(v / base * 1000) / 10).replace(".", ",") + "%" : "–"; };
+    var sumInc = 0; list.forEach(function (h) { if (h.dev > tol) sumInc += h.dev; });
+    list.forEach(function (h) {
+      var limit = P.type === "head" ? Math.max(P.pct / 100 * h.b, P.absmin || 0) : 0;
+      h.limit = limit;
+      if (P.type === "head" || P.type === "approval") {
+        if (has(P.noShift, h.code)) { if (h.dev > tol) up(h, 3, "у цей розділ перерозподіляти не можна: +" + n0(h.dev)); }
+        else if (P.type === "approval") { if (h.dev > tol) up(h, 2, "збільшення розділу на " + n0(h.dev) + " — лише за письмовою згодою донора"); }
+        else if (h.dev > limit + tol) up(h, 3, "понад межу на " + n0(h.dev - limit) + ": +" + n0(h.dev) + " (" + pc(h.dev, h.b) + ") при дозволених " + n0(limit));
+        else if (h.dev > tol) up(h, 1, "у межах правила: +" + n0(h.dev) + " (" + pc(h.dev, h.b) + ") із дозволених " + n0(limit));
+        else if (P.type === "head" && !P.upOnly && P.pct > 0 && sumInc > tol && -h.dev > limit + tol) up(h, 1, "менше на " + n0(h.dev) + " (" + pc(-h.dev, h.b) + "): переносити з розділу в інші можна до " + n0(limit));
+        var consent = has(P.consent, h.code);
+        h.lines.forEach(function (x) {
+          if (consent && Math.abs(x.dev) > tol && x.src !== "assumed") { up(x, 2, "зміни в цьому розділі — лише з письмової згоди донора"); if (x.dev > tol) up(h, 2, "є збільшення статей — у цьому розділі лише з письмової згоди донора"); }
+          else if (x.dev > tol) up(x, 1, P.type === "approval" ? "у межах розділу — уточнити в донора" : "дозволено: перерозподіл у межах розділу");
+        });
+      } else if (P.type === "line") {
+        h.lines.forEach(function (x) {
+          var lim = P.pct / 100 * x.b;
+          if (has(P.lock, h.code) && x.dev > tol) up(x, 3, "перевитрата за статтею в цьому розділі заборонена: +" + n0(x.dev));
+          else if (x.dev > lim + tol) up(x, 2, "понад " + P.pct + "% статті (+" + n0(x.dev) + " при дозволених " + n0(lim) + ") — потрібен письмовий запит донору");
+          else if (x.dev > tol) up(x, 1, "у межах " + P.pct + "% статті: +" + n0(x.dev) + " із " + n0(lim));
+          if (x.lvl > h.lvl) up(h, x.lvl, x.lvl === 3 ? "є заборонена перевитрата за статтею" : x.lvl === 2 ? "є статті понад " + P.pct + "% — потрібен письмовий запит" : "зміни статей — у межах " + P.pct + "%");
+        });
+      } else if (P.type === "free") {
+        if (has(P.noShift, h.code) && h.dev > tol) up(h, 3, "цей розділ збільшувати не можна: +" + n0(h.dev));
+        h.lines.forEach(function (x) { if (x.dev > tol) up(x, 1, "дозволено, якщо компенсовано економією за іншими статтями"); });
+      } else if (P.type === "total") {
+        h.lines.forEach(function (x) { if (x.dev > tol && x.src !== "assumed") up(x, 1, "збільшення входить у суму змін"); });
+      }
+    });
+    if (P.type === "total") {
+      var inc = 0;
+      list.forEach(function (h) { h.lines.forEach(function (x) { if (x.dev > tol && x.src !== "assumed") inc += x.dev; }); });
+      var ch = 2 * inc, lim5 = P.pct / 100 * tot.b;
+      res.changes = { inc: inc, sum: ch, limit: lim5, over: ch > lim5 + tol };
+      res.alerts.push({ lvl: ch > lim5 + tol ? 2 : inc > tol ? 1 : 0, text: "Сума змін: " + n0(ch) + " = " + pc(ch, tot.b) + " бюджету (збільшення статей на " + n0(inc) + " і такі самі зменшення); межа " + P.pct + "% = " + n0(lim5) +
+        (ch > lim5 + tol ? " — потрібен лист донору" : " — лист не потрібен") });
+    }
+    res.over = tot.dev > Math.max(tol, tot.b * 0.001);
+    if (res.over) res.alerts.push({ lvl: 3, text: "Прогноз перевищує бюджет" + (per ? " " + per + " року" : "") + " на " + n0(tot.dev) + " (" + pc(tot.dev, tot.b) + ")" });
+    else if (P.type === "free" && per && tot.dev < -tol && per <= ft.slice(0, 4)) res.alerts.push({ lvl: 2, text: "Невитрачене за " + per + " рік — " + n0(tot.dev) + " — повертається донору" });
+    list.forEach(function (h) { if (h.lvl >= 2) res.alerts.push({ lvl: h.lvl, head: h.code, text: "Розділ " + h.code + ": " + h.msg }); h.lines.forEach(function (x) { if (x.lvl >= 2 && P.type === "line") res.alerts.push({ lvl: x.lvl, head: h.code, line: x.l.c, text: "Стаття " + x.l.c + ": " + x.msg }); }); });
+    res.alerts.forEach(function (a) { if (a.lvl > res.worst) res.worst = a.lvl; });
+    return res;
+  }
+  /*BUD-CORE-END*/
+  var budCache = {};
+  function budExp() { var o = { "Офіс": 1, "Інтернет": 1 }; D.people.forEach(function (p) { if (p.expense) o[p.name] = 1; }); return o; }
+  function bud(code) { return D && D.budget ? D.budget.projects.filter(function (p) { return p.project === code; })[0] || null : null; }
+  function hasBud(code) { return !!bud(code); }
+  function budPer(code) {
+    var P = bud(code), ps = budPeriods(P);
+    if (!ps.length) return "";
+    var s = S.budPer[code];
+    if (s === "all") return "";
+    if (s && ps.indexOf(s) >= 0) return s;
+    var y = String(D.today || "").slice(0, 4);
+    return ps.indexOf(y) >= 0 ? y : ps[0];
+  }
+  function budCalc(code, rows, per) {
+    var P = bud(code); if (!P) return null;
+    if (per === undefined) per = budPer(code);
+    if (rows && rows !== D.rows) return budCore(P, D.budget.forecasts, rows, per, budExp());
+    var k = code + "|" + per;
+    return budCache[k] || (budCache[k] = budCore(P, D.budget.forecasts, D.rows, per, budExp()));
+  }
+  // Рядки реєстру з усіма незбереженими змінами (картки й «Місяць»)
+  function budLiveRows() {
+    var rows = liveRows(), ids = Object.keys(dirty);
+    if (!ids.length) return rows;
+    return rows.map(function (r) {
+      var d = dirty[r[R.id]]; if (!d) return r;
+      var v = live(r, d), s = v.sum === "" ? 0 : parseNum(v.sum), c = r.slice();
+      c[R.sum] = isFinite(s) ? s : r[R.sum];
+      return c;
+    });
+  }
+  function budDirty(code) {
+    return Object.keys(mx).some(function (k) { return mxParse(k).project === code; }) || Object.keys(dirty).some(function (id) { var r = rowById(+id); return r && r[R.project] === code; });
+  }
+  function bm(n) { return money(Math.round(n)); }
+  function bsign(n) { return Math.abs(n) < 0.5 ? "0" : (n < 0 ? "−" : "+") + money(Math.abs(Math.round(n))); }
+  function bpct(v, base) { return base ? (v < 0 ? "−" : "+") + String(Math.round(Math.abs(v) / base * 1000) / 10).replace(".", ",") + "%" : ""; }
+  var BUD_LVL = ["", "info", "warn", "over"];
+  function budMonthName(ym) { return MSHORT[+ym.slice(5, 7) - 1] + " " + ym.slice(0, 4); }
+  function budCanForecast(code) { return canAll() || ((D.me.role === "board" || D.me.role === "pm") && isMine(code)); }
+  function budCurName(P) { return P.cur === "UAH" ? "грн" : P.cur === "EUR" ? "€" : P.cur === "USD" ? "$" : P.cur; }
+  // Позначка на блоці проєкту в «Місяці»
+  function budTag(code) {
+    var c = budCalc(code); if (!c || c.worst < 2) return "";
+    return ' <button class="overtag' + (c.worst === 2 ? " warn" : "") + '" type="button" data-act="project" data-v="' + esc(code) + '">' + (c.worst === 3 ? "бюджет: вихід за правило донора" : "бюджет: потрібне погодження") + '</button>';
+  }
+  // Підпис статті в рядку «Місяця»: стаття й розділ, колір — за правилом донора
+  function budChip(r, calc) {
+    var P = bud(r[R.project]); calc = calc || budCalc(r[R.project]);
+    var ls = budRowLines(P, r);
+    if (!ls.length) return ' <span class="linecode none">без статті</span>';
+    var l = ls[0].l, h = calc.heads.filter(function (x) { return x.code === l.h; })[0], x = h && h.lines.filter(function (q) { return q.l === l; })[0];
+    var lvl = Math.max(h ? h.lvl : 0, x ? x.lvl : 0), msg = (x && x.lvl >= (h ? h.lvl : 0) && x.msg) || (h && h.msg) || "у межах бюджету";
+    var tip = "Стаття " + l.c + " " + l.n + ". Розділ " + l.h + (h ? " «" + h.name + "»: бюджет " + bm(h.b) + ", факт і прогноз " + bm(h.total) + " " + budCurName(P) : "") + ". " + msg + "." +
+      (r[R.kind] === "ЗП" ? " Зарплата " + money(r[R.sum]) + " грн на руки = " + bm(budCost(P, l, r) * P.rate) + " грн із бюджету (з податками)." : "");
+    return ' <button class="linecode bchip ' + BUD_LVL[lvl] + '" type="button" data-act="budgo" data-v="' + esc(r[R.project]) + '" data-h="' + esc(l.h) + '" title="' + esc(tip) + '">ст. ' + esc(ls.map(function (q) { return q.l.c; }).join(" + ")) +
+      (lvl >= 2 ? " · " + (lvl === 3 ? "понад правило" : "погодження") : lvl === 1 && h && h.limit && P.type === "head" ? " · " + bpct(h.dev, h.b) + " із " + P.pct + "%" : "") + '</button>';
+  }
+  // Що зміниться в бюджеті від незбережених правок (під блоком проєкту в «Місяці» й у картці проєкту)
+  function budLive(code) {
+    if (!hasBud(code) || !budDirty(code)) return "";
+    var a = budCalc(code), b = budCalc(code, budLiveRows()), P = a.P, out = [];
+    b.heads.forEach(function (h) {
+      var h0 = a.heads.filter(function (x) { return x.code === h.code; })[0];
+      if (!h0 || Math.abs(h.total - h0.total) < 0.5) return;
+      var t = '<b>Розділ ' + esc(h.code) + '</b> ' + esc(h.name) + ': прогноз ' + bm(h0.total) + ' → <b>' + bm(h.total) + '</b> ' + budCurName(P) + ' при бюджеті ' + bm(h.b) + ' (' + bsign(h.dev) + (h.b ? ", " + bpct(h.dev, h.b) : "") + '). ';
+      t += P.type === "line" ? (h.lvl >= 2 ? "" : h.lvl ? "Зміни статей — у межах правила." : "У межах бюджету розділу.") : h.lvl ? esc(h.msg.charAt(0).toUpperCase() + h.msg.slice(1)) + "." : "У межах бюджету розділу.";
+      if (h.lvl < 3 && P.type === "head" && h.limit && h.dev <= h.limit) t += " До межі ще " + bm(h.limit - Math.max(h.dev, 0)) + ".";
+      var bad = h.lines.filter(function (x) { return x.lvl >= 2; });
+      if (bad.length && P.type !== "head") t += " " + bad.map(function (x) { return "Ст. " + esc(x.l.c) + (x.who.length ? " (" + esc(x.who.join(", ")) + ")" : "") + ": " + esc(x.msg) + "."; }).join(" ");
+      if (h.lvl >= 2 || bad.length) {
+        var room = h.lines.filter(function (x) { return x.plan > 0.5 && x.src === "reg"; }).sort(function (p, q) { return q.plan - p.plan; }).slice(0, 4);
+        var slack = h.lines.filter(function (x) { return x.dev < -0.5 && x.src !== "assumed"; }).sort(function (p, q) { return p.dev - q.dev; }).slice(0, 4);
+        if (slack.length) t += ' <span class="budtip">Запас у розділі: ' + slack.map(function (x) { return "ст. " + esc(x.l.c) + (x.who.length ? " " + esc(x.who.join(", ")) : "") + " (" + bm(-x.dev) + ")"; }).join("; ") + '.</span>';
+        if (room.length) t += ' <span class="budtip">Найбільші заплановані суми: ' + room.map(function (x) { return "ст. " + esc(x.l.c) + (x.who.length ? " " + esc(x.who.join(", ")) : "") + " — " + bm(x.plan); }).join("; ") + '.</span>';
+      }
+      out.push('<div class="budline ' + BUD_LVL[Math.max(h.lvl, bad.length ? 2 : 0)] + '">' + t + '</div>');
+    });
+    if (b.changes && a.changes && Math.abs(b.changes.sum - a.changes.sum) > 0.5) out.push('<div class="budline ' + (b.changes.over ? "warn" : "info") + '">' + esc(b.alerts[0].text) + '.</div>');
+    if (b.over && b.tot.dev - a.tot.dev > 0.5) out.push('<div class="budline over">Увесь бюджет' + (b.per ? " " + b.per + " року" : "") + ': прогноз ' + bm(b.tot.total) + ' при бюджеті ' + bm(b.tot.b) + ' — перевищення ' + bm(b.tot.dev) + ' ' + budCurName(P) + '.</div>');
+    if (!out.length) return "";
+    return '<div class="budlive" data-p="' + esc(code) + '"><div class="budlivehead">Бюджет із вашими змінами <small>ще не збережено · ' + esc(P.text) + '</small></div>' + out.join("") + '</div>';
+  }
+  // Блок «Бюджет проєкту» в картці проєкту
+  function budBlock(code, rows) {
+    var P = bud(code); if (!P) return "";
+    var per = budPer(code), c = budCalc(code, rows, per), ps = budPeriods(P), cur = budCurName(P), isLive = rows && rows !== D.rows;
+    var h = '<div class="block budget" id="budget"><h2>Бюджет проєкту <small>' + esc(P.title) + ' · ' + esc(cur) + (P.rate !== 1 ? ' · курс ' + String(P.rate).replace(".", ",") : "") + '</small></h2>' +
+      '<div class="budrule"><b>Правило донора.</b> ' + esc(P.text) + (P.source ? ' <small>(' + esc(P.source) + ')</small>' : "") + '</div>';
+    if (ps.length) {
+      h += '<div class="budper"><div class="seg">' + ps.map(function (y) { return '<button type="button" data-act="budper" data-v="' + esc(y) + '" aria-pressed="' + (per === y) + '">' + esc(y) + '</button>'; }).join("") +
+        '<button type="button" data-act="budper" data-v="all" aria-pressed="' + (per === "") + '">увесь проєкт</button></div><small>Донор рахує бюджет за роками.</small></div>';
+    }
+    c.alerts.forEach(function (a) { if (a.lvl >= 1 && !a.head) h += '<div class="budline ' + BUD_LVL[a.lvl] + '">' + esc(a.text) + '.</div>'; });
+    h += '<div class="tw"><table class="t budt"><thead><tr><th>Розділ і стаття</th><th>Бюджет</th><th>Факт</th><th>Прогноз</th><th>Разом</th><th>Відхилення</th><th>За правилом донора</th></tr></thead><tbody>';
+    c.heads.forEach(function (hd) {
+      var open = !!S.budOpen[code + "|" + hd.code];
+      h += '<tr class="bhead ' + BUD_LVL[hd.lvl] + '"><td><button class="bhbtn" type="button" data-act="budhead" data-v="' + esc(hd.code) + '" aria-expanded="' + open + '">' + (open ? "▾" : "▸") + ' <b>' + esc(hd.code) + '</b> ' + esc(hd.name) + '</button></td><td>' + bm(hd.b) + '</td><td>' + bm(hd.fact) + '</td><td>' + bm(hd.plan) +
+        '</td><td><b>' + bm(hd.total) + '</b></td><td class="' + (hd.lvl === 3 ? "over" : "") + '">' + bsign(hd.dev) + (hd.b && Math.abs(hd.dev) > 0.5 ? ' <small>' + bpct(hd.dev, hd.b) + '</small>' : "") + '</td><td class="brule ' + BUD_LVL[hd.lvl] + '">' + esc(hd.msg || (Math.abs(hd.dev) < 0.5 ? "за бюджетом" : hd.dev < 0 ? "економія" : "")) +
+        (hd.noplan > 0.5 ? ' <small>без прогнозу: ' + bm(hd.noplan) + '</small>' : "") + '</td></tr>';
+      if (!open) return;
+      hd.lines.forEach(function (x) {
+        var l = x.l, lo = S.budLine === code + "|" + l.c;
+        h += '<tr class="bline ' + BUD_LVL[x.lvl] + '"><td title="' + esc(l.c + " " + l.n) + '"><button class="blbtn" type="button" data-act="budline" data-v="' + esc(l.c) + '" aria-expanded="' + lo + '"><b>' + esc(l.c) + '</b> ' + esc(l.n) + '</button></td><td>' + bm(x.b) + '</td><td>' + bm(x.fact) +
+          '</td><td>' + bm(x.plan) + (x.src === "assumed" ? ' <small class="bsrc" title="Прогнозу немає — вважаємо, що бюджет статті буде витрачено">без прогнозу</small>' : x.src === "manual" ? ' <small class="bsrc" title="Очікувану суму внесено в системі">внесено</small>' : "") +
+          '</td><td>' + bm(x.total) + '</td><td>' + bsign(x.dev) + (x.b && Math.abs(x.dev) > 0.5 ? ' <small>' + bpct(x.dev, x.b) + '</small>' : "") + '</td><td class="brule ' + BUD_LVL[x.lvl] + '">' + esc(x.msg) + '</td></tr>';
+        if (lo) h += '<tr class="bcard"><td colspan="7">' + budLineCard(code, c, x) + '</td></tr>';
+      });
+    });
+    h += '<tr class="btot"><td><b>Разом</b></td><td><b>' + bm(c.tot.b) + '</b></td><td>' + bm(c.tot.fact) + '</td><td>' + bm(c.tot.plan) + '</td><td><b>' + bm(c.tot.total) + '</b></td><td class="' + (c.over ? "over" : "") + '">' + bsign(c.tot.dev) +
+      (c.tot.b && Math.abs(c.tot.dev) > 0.5 ? ' <small>' + bpct(c.tot.dev, c.tot.b) + '</small>' : "") + '</td><td class="brule">' + (c.over ? "перевищення бюджету" : c.tot.dev < -c.tol ? "залишок " + bm(-c.tot.dev) : "") + '</td></tr></tbody></table></div>';
+    var notes = [];
+    notes.push("Факт — із файлу бюджету" + (P.fact ? " по " + budMonthName(P.fact) : "") + "; далі — прогноз: гонорари й зарплати з виплат, запланованих у системі" + (isLive ? " (разом із незбереженими змінами)" : "") + ", інші статті — з файлу бюджету.");
+    if (c.tot.noplan > 0.5) notes.push("Де в розділі немає жодного прогнозу, для статей «без прогнозу» (" + bm(c.tot.noplan) + " " + cur + ") вважаємо, що бюджет буде витрачено повністю" + (budCanForecast(code) ? "; очікувану суму можна внести — натисніть на статтю" : "") + ".");
+    if (c.out > 0.5) notes.push("Виплати поза строком цього бюджету (" + (P.from ? budMonthName(P.from) : "…") + " – " + (P.to ? budMonthName(P.to) : "…") + "): " + bm(c.out) + " " + cur + " — у розрахунок не ввійшли.");
+    if (c.un > 0.5) notes.push("Виплати, не прив'язані до статті бюджету: " + bm(c.un) + " " + cur + " — у розрахунок не ввійшли. Статтю призначає Інеса («змінити ставку, статтю, статус» у «Місяці»).");
+    notes.push("Зарплата штатних: у виплатах — «на руки», у бюджеті — з податками (× " + String(Math.round(P.staffCoef * 1000) / 1000).replace(".", ",") + ": ЄСВ 22%, ПДФО 18%, військовий збір 5%)." + (P.rate !== 1 ? " Гривні перераховано у " + cur + " за курсом бюджету." : ""));
+    if (P.updated) notes.push("Бюджет оновлено " + P.updated.slice(8, 10) + "." + P.updated.slice(5, 7) + "." + P.updated.slice(0, 4) + (P.file ? " з файлу «" + P.file + "»" : "") + ".");
+    return h + '<p class="legend budnotes">' + notes.map(esc).join("<br>") + '</p></div>';
+  }
+  // Картка статті: розрахунок, обґрунтування, місяці, звідки прогноз, внесення очікуваної суми
+  function budLineCard(code, c, x) {
+    var l = x.l, P = c.P, cur = budCurName(P), bits = [];
+    if (l.q !== null && l.q !== undefined) bits.push("кількість: " + hrs(l.q) + (l.u ? " " + l.u : ""));
+    else if (l.u) bits.push("одиниця: " + l.u);
+    if (l.loe) bits.push("залучення (LOE): " + (l.loe <= 1.5 ? String(Math.round(l.loe * 1000) / 10).replace(".", ",") + "%" : hrs(l.loe)));
+    if (l.p) bits.push("ціна за одиницю: " + money(l.p) + (Math.abs(l.p - Math.round(l.p)) > 0.004 ? "," + String(Math.round(l.p * 100) % 100).replace(/^(\d)$/, "0$1") : ""));
+    if (l.b0 !== undefined && Math.abs(l.b0 - l.b) > 0.5) bits.push("початковий бюджет: " + bm(l.b0) + " → чинний " + bm(l.b));
+    var h = '<div class="bcardin"><div class="bcalc"><b>' + esc(l.c + " " + l.n) + '</b>' + (bits.length ? '<br>' + esc(bits.join(" · ")) : "") + (x.who.length || (l.people || []).length ? '<br>Хто: ' + esc((x.who.length ? x.who : l.people).join(", ")) : "") + '</div>';
+    var yms = Object.keys(x.mon).sort();
+    if (yms.length) {
+      h += '<div class="bmons">' + yms.map(function (ym) { return '<span class="' + (ym <= (P.fact || "") ? "f" : "p") + '">' + esc(budMonthName(ym)) + ' <b>' + bm(x.mon[ym]) + '</b></span>'; }).join("") + '</div>';
+    }
+    var src = x.src === "reg" ? "Прогноз — виплати, заплановані в системі (вкладка «Місяць» або картка проєкту); змінюєте гонорар — прогноз статті змінюється одразу." :
+      x.src === "manual" ? "Очікувану суму за статтею внесено в системі" + (x.fc && x.fc.by ? " (" + x.fc.by + (x.fc.at ? ", " + x.fc.at.slice(8, 10) + "." + x.fc.at.slice(5, 7) : "") + ")" : "") + (x.fc && x.fc.note ? ": " + x.fc.note : "") + "." :
+      x.src === "assumed" ? "Прогнозу у файлі бюджету немає — вважаємо, що бюджет статті буде витрачено повністю." : "Прогноз — із файлу бюджету.";
+    h += '<div class="bsrcline">' + esc("Факт " + bm(x.fact) + " " + cur + " — із файлу бюджету. " + src) + '</div>';
+    if (l.note) h += '<div class="bnote"><b>Обґрунтування.</b> ' + esc(l.note).replace(/\n/g, "<br>") + '</div>';
+    if (x.src !== "reg" && budCanForecast(code)) {
+      h += '<div class="bfc"><label>Очікувана сума за статтею' + (c.per ? " за " + esc(c.per) + " рік" : "") + ', разом із фактом, ' + esc(cur) + ' <input type="text" inputmode="decimal" autocomplete="off" data-bfc="' + esc(l.c) + '" value="' + (x.fc ? esc(sumStr(x.fc.amount)) : "") + '" placeholder="' + esc(sumStr(Math.round(x.total))) + '"></label>' +
+        '<button class="btn primary" type="button" data-act="budfc" data-v="' + esc(l.c) + '">Зберегти</button>' + (x.fc ? ' <button class="linkbtn danger" type="button" data-act="budfcdel" data-v="' + esc(l.c) + '">прибрати</button>' : "") + '</div>';
+    }
+    return h + '</div>';
+  }
+  // «Рік»: бюджети, де прогноз виходить за правило донора або потрібне погодження
+  function budYearBlock(codes) {
+    var items = [];
+    codes.forEach(function (code) {
+      var P = bud(code); if (!P) return;
+      var ps = budPeriods(P);
+      (ps.length ? ps : [""]).forEach(function (per) {
+        var c = budCalc(code, null, per);
+        c.alerts.forEach(function (a) { if (a.lvl >= 2) items.push({ code: code, per: per, a: a }); });
+      });
+    });
+    if (!items.length) return "";
+    items.sort(function (a, b) { return b.a.lvl - a.a.lvl; });
+    return '<div class="block overblock"><h2>Бюджети: що потребує уваги <small>за правилами донорів</small></h2><div class="budlist">' + items.map(function (x) {
+      return '<div class="budline ' + BUD_LVL[x.a.lvl] + '"><button class="plink" type="button" data-act="budgo" data-v="' + esc(x.code) + '" data-h="' + esc(x.a.head || "") + '" data-per="' + esc(x.per) + '">' + esc(x.code) + (x.per ? " " + esc(x.per) : "") + '</button> ' + esc(x.a.text) + '.</div>';
+    }).join("") + '</div></div>';
   }
 
   // ── Фільтри: керівник, проєкт, людина ─────────────────
@@ -406,7 +703,7 @@
       var edit = canEditProject(code);
       h += '<div class="block" data-project="' + esc(code) + '"><h2>' + esc(code) +
         (isMine(code) ? ' <span class="mine">мій</span>' : "") + sideTag(code) +
-        (lineUse(code).over.length ? ' <button class="overtag" type="button" data-act="project" data-v="' + esc(code) + '">перевищення бюджету: ' + lineUse(code).over.length + '</button>' : "") +
+        (hasBud(code) ? budTag(code) : lineUse(code).over.length ? ' <button class="overtag" type="button" data-act="project" data-v="' + esc(code) + '">перевищення бюджету: ' + lineUse(code).over.length + '</button>' : "") +
         (p.leads.length ? ' <small>керівник: ' + esc(p.leads.join(", ")) + '</small>' : "") +
         '<span class="sum">' + money(sum(rows)) + '</span></h2>';
       if (p.out) h += '<div class="sidenote">' + (p.out === "передано" ? "Частина заробленого, яку людина перерахувала колегам (у них це «Доплата»); завжди віднімається." : p.out === "витрати" ? "Гроші з гонорару, які людина сама витратила на потреби ЦППР чи проєкту (реклама, сервіси, обладнання); завжди віднімаються." : "Внесок людини на рахунок ЦППР: мінус — внесок, плюс — повернення чи доплата з цих коштів.") + ' Так видно, скільки людина отримала фактично. Ведеться у файлі «Виплати».</div>';
@@ -417,6 +714,7 @@
       else h += '<div class="rowhead"><span></span><span>години</span><span>гривні</span></div>';
       rows.forEach(function (r) { h += rowHtml(r); });
       if (edit && !S.fPerson) h += addRowHtml(code, all.filter(function (r) { return r[R.project] === code; }));
+      if (hasBud(code)) h += '<div class="budlivewrap">' + budLive(code) + '</div>';
       var nPlan = p.side ? 0 : rows.filter(function (r) { return r[R.status] === ST.plan && canConfirmRow(r); }).length;
       var nOk = p.side ? 0 : rows.filter(function (r) { return r[R.status] === ST.ok; }).length;
       var nSal = p.side || canAll() ? 0 : rows.filter(function (r) { return r[R.status] === ST.plan && isSalary(r); }).length;
@@ -470,7 +768,7 @@
       h += '<div class="rowtools">';
       if (S.open[id]) {
         h += (isBonus(r[R.project]) || isExpense(r[R.person]) ? "" : '<label>ставка <input type="text" inputmode="decimal" data-f="rate" value="' + esc(d && d.rate !== undefined ? d.rate : (r[R.rate] || "")) + '"></label>') +
-          (linesOf(r[R.project]).length ? '<select data-f="line" aria-label="Стаття бюджету">' + lineOptions(r[R.project], r[R.line], "без статті") + '</select>' : "") +
+          (optLines(r[R.project]).length ? '<select data-f="line" aria-label="Стаття бюджету">' + lineOptions(r[R.project], r[R.line], "без статті") + '</select>' : "") +
           (side ? "" : '<select data-f="status" aria-label="Статус">' + [ST.plan, ST.ok, ST.paid].map(function (s) {
             return '<option' + (s === r[R.status] ? " selected" : "") + '>' + s + '</option>';
           }).join("") + '</select>') +
@@ -502,13 +800,16 @@
 
   // Підпис статті в рядку; якщо за статтею перевищення — червоним, на скільки
   function lineNote(r) {
+    if (hasBud(r[R.project])) return isSide(r[R.project]) ? "" : budChip(r);
     if (isSide(r[R.project]) || !linesOf(r[R.project]).length) return "";
     if (!r[R.line]) return ' <span class="linecode none">без статті</span>';
     var s = lineUse(r[R.project]).by[r[R.line]];
     return ' <span class="linecode' + (s && s.over ? " over" : "") + '">ст. ' + esc(r[R.line]) + (s && s.over ? ": перевищення " + money(-s.left) : "") + '</span>';
   }
+  // Статті для вибору: з бюджету проєкту, якщо він є в системі; інакше — зі старого аркуша «Статті»
+  function optLines(code) { var P = bud(code); return P ? P.lines.map(function (l) { return { code: l.c, name: l.n }; }) : linesOf(code); }
   function lineOptions(code, cur, first) {
-    return '<option value="">' + first + '</option>' + linesOf(code).map(function (l) {
+    return '<option value="">' + first + '</option>' + optLines(code).map(function (l) {
       return '<option value="' + esc(l.code) + '"' + (l.code === cur ? " selected" : "") + '>' + esc(l.code + " " + l.name) + '</option>';
     }).join("");
   }
@@ -521,7 +822,7 @@
       .map(function (p) { return '<option>' + esc(p.name) + '</option>'; }).join("");
     if (!opts) return "";
     return '<div class="addrow"><select aria-label="Додати людину"><option value="">+ додати людину…</option>' + opts + '</select>' +
-      (linesOf(code).length ? '<select data-add="line" aria-label="Стаття бюджету">' + lineOptions(code, "", "стаття: як минулого разу") + '</select>' : "") +
+      (optLines(code).length ? '<select data-add="line" aria-label="Стаття бюджету">' + lineOptions(code, "", "стаття: як минулого разу") + '</select>' : "") +
       (isBonus(code) ? '<input type="hidden" data-add="hours" value="">' : '<input type="text" inputmode="decimal" placeholder="год" aria-label="Години" data-add="hours">') +
       '<input type="text" inputmode="decimal" placeholder="' + (isBonus(code) ? "грн" : "або грн") + '" aria-label="Гривні" data-add="sum">' +
       '<button class="btn" type="button" data-act="add">Додати</button></div>';
@@ -703,7 +1004,8 @@
         '<div class="block"><h2>' + esc(code) + sideTag(code) + (p.leads.length ? ' <small>керівник: ' + esc(p.leads.join(", ")) + '</small>' : "") +
         ' <small>' + S.year + ' рік, грн</small></h2>' + tilesWrap(byStatus(pr), true) + (canEditProject(code) || canAll() ? mxBar("project", names) : "") +
         matrix(Object.keys(names).sort(uk), function (n) { return pr.filter(function (r) { return r[R.person] === n; }); }, "Людина", "person", null,
-          { rate: function (n) { return isSide(code) || isExpense(n) ? null : rateIn(n, code); }, edit: { project: code } }) + '</div>' + notesBlock(pr, "project") + linesTable(code);
+          { rate: function (n) { return isSide(code) || isExpense(n) ? null : rateIn(n, code); }, edit: { project: code } }) + '</div>' +
+        (hasBud(code) ? (S.mxOn ? budLive(code) : "") + budBlock(code, S.mxOn ? liveRows() : D.rows) : "") + notesBlock(pr, "project") + (hasBud(code) ? "" : linesTable(code));
       var bs = D.budgets.filter(function (b) { return b.project === code; });
       if (bs.length) {
         h += '<div class="block"><h2>Бюджет на людину <small>план і факт разом</small></h2><div class="tw"><table class="t"><thead><tr><th>Людина</th><th>Період</th><th>Бюджет</th><th>Використано</th><th>Залишок</th></tr></thead><tbody>';
@@ -723,11 +1025,12 @@
     }
     var tot = {};
     yr.forEach(function (r) { tot[r[R.project]] = (tot[r[R.project]] || 0) + (r[R.sum] || 0); });
+    if (D.budget) D.budget.projects.forEach(function (P) { if (tot[P.project] === undefined) tot[P.project] = 0; }); // бюджет є, виплат цього року немає
     var byName = S.listSort.projects === "name";
     var codes = Object.keys(tot).sort(function (a, b) { return (isSide(a) - isSide(b)) || (byName ? uk(a, b) : (isMine(b) - isMine(a)) || (tot[b] - tot[a])); });
     return '<div class="bar">' + yearSeg() + listSortSeg("projects", [["name", "за назвою"], ["sum", "за сумою"]]) + '</div>' + (codes.length ? '<div class="list">' + codes.map(function (c) {
       return '<button class="item" type="button" data-act="project" data-v="' + esc(c) + '"><b>' + esc(c) + (isMine(c) ? ' <span class="mine">мій</span>' : "") + sideTag(c) +
-        '</b><span>' + money(tot[c]) + '</span></button>';
+        '</b><span>' + (tot[c] || !hasBud(c) ? money(tot[c]) : "бюджет") + '</span></button>';
     }).join("") + '</div>' : '<div class="empty">За ' + S.year + ' рік записів немає.</div>');
   }
 
@@ -767,7 +1070,7 @@
       '<div class="block"><h2>Що оплачено і що попереду</h2><div class="tw"><table class="t"><thead><tr><th>Статус</th>' +
       MSHORT.map(function (m) { return '<th>' + m + '</th>'; }).join("") + '<th>Разом</th></tr></thead><tbody>' +
       line("Оплачено", per.paid) + line("Підтверджено", per.ok) + line("План", per.plan) + '</tbody></table></div></div>' +
-      notesBlock(yr) + overBlock(Object.keys(overCodes).sort(uk)) + projBlock +
+      notesBlock(yr) + budYearBlock((D.budget ? D.budget.projects : []).map(function (P) { return P.project; }).filter(passProject)) + overBlock(Object.keys(overCodes).sort(uk)) + projBlock +
       '<p class="legend">Суми — виплати людям за місяцями, без інших витрат проєктів. ' + NET_NOTE + ' Клітинка з жовтим кутиком — є коментар (наведіть мишку або див. перелік «Коментарі»). Клік по заголовку стовпця — сортування.</p>';
   }
 
@@ -850,11 +1153,20 @@
     if (!D) return;
     var tabs = document.querySelectorAll('nav.tabs button[role="tab"]');
     Array.prototype.forEach.call(tabs, function (b) { b.setAttribute("aria-selected", String(b.getAttribute("data-tab") === S.tab)); });
-    useCache = {};
+    useCache = {}; budCache = {};
     var v = $("view");
     v.innerHTML = S.tab === "month" ? viewMonth() : S.tab === "people" ? viewPeople() : S.tab === "projects" ? viewProjects() : viewYear();
     applySorts();
     saveBar();
+  }
+  function keepScroll(fn) { var y = window.scrollY, tw = document.querySelector(".budt") && document.querySelector(".budt").parentNode, x = tw ? tw.scrollLeft : 0; fn(); var tw2 = document.querySelector(".budt") && document.querySelector(".budt").parentNode; if (tw2) tw2.scrollLeft = x; window.scrollTo(0, y); }
+  // Після правки в «Місяці» — одразу показати, що зміниться в бюджеті проєкту
+  function budRefresh(code) {
+    if (!hasBud(code)) return;
+    Array.prototype.forEach.call(document.querySelectorAll(".block[data-project]"), function (blk) {
+      if (blk.getAttribute("data-project") !== code) return;
+      var w = blk.querySelector(".budlivewrap"); if (w) w.innerHTML = budLive(code);
+    });
   }
   function nDirty() { return Object.keys(dirty).length + Object.keys(mx).length; }
   function saveBar() {
@@ -1004,6 +1316,30 @@
       if (act === "person") { S.tab = "people"; S.person = v; } else if (act === "project") { S.tab = "projects"; S.project = v; } else { S.person = ""; S.project = ""; }
       render(); if (act !== "back") window.scrollTo(0, 0);
     }
+    else if (act === "budper") { S.budPer[S.project] = v; keepScroll(render); }
+    else if (act === "budhead") { var hk = S.project + "|" + v; S.budOpen[hk] = !S.budOpen[hk]; keepScroll(render); }
+    else if (act === "budline") { var lk = S.project + "|" + v; S.budLine = S.budLine === lk ? "" : lk; keepScroll(render); }
+    else if (act === "budfc" || act === "budfcdel") {
+      var inp = null;
+      Array.prototype.forEach.call(document.querySelectorAll("input[data-bfc]"), function (el) { if (el.getAttribute("data-bfc") === v) inp = el; });
+      var amt = act === "budfcdel" ? "" : parseNum(inp ? inp.value : "");
+      if (act === "budfc" && !(amt >= 0)) { toast("Впишіть суму", true); return; }
+      var fcP = S.project, fcPer = budPer(fcP);
+      run(api("setForecast", { project: fcP, code: v, period: fcPer, amount: amt }), act === "budfcdel" ? "Очікувану суму прибрано" : "Очікувану суму збережено").then(function (res) {
+        if (res) {
+          D.budget.forecasts = D.budget.forecasts.filter(function (f) { return !(f.project === fcP && f.code === v && (f.period || "") === fcPer); });
+          if (amt !== "") D.budget.forecasts.push({ project: fcP, code: v, period: fcPer, amount: round2(amt), note: "", by: D.me.name, at: D.today });
+        }
+        keepScroll(render);
+      });
+    }
+    else if (act === "budgo") {
+      if (!leaveOk()) return;
+      dirty = {}; mx = {}; S.mxOn = false; S.mxAdd = {}; S.dirEdit = false;
+      var gh = b.getAttribute("data-h"), gper = b.getAttribute("data-per");
+      S.tab = "projects"; S.project = v; if (gh) S.budOpen[v + "|" + gh] = true; if (gper !== null) S.budPer[v] = gper || "all";
+      render(); var be = $("budget"); if (be && be.scrollIntoView) be.scrollIntoView(); else window.scrollTo(0, 0);
+    }
     else if (act === "mxon") { S.mxOn = true; render(); }
     else if (act === "mxoff") {
       if (Object.keys(mx).length && !confirm("Є незбережені суми. Вийти з правки без збереження?")) return;
@@ -1073,6 +1409,7 @@
     if (si && t !== si) si.value = v.sum;
     if (hi) hi.classList.toggle("dirty", !same);
     if (si) si.classList.toggle("dirty", !same);
+    budRefresh(r[R.project]);
     saveBar();
   }
 
