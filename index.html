@@ -255,6 +255,36 @@ table.t td.over{color:var(--bad);font-weight:700}
 .toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:999px;padding:9px 16px;font-size:14px;z-index:7;max-width:92vw;text-align:center}
 .toast.err{background:var(--bad)}
 
+/* Бюджет на телефоні: кожен розділ і стаття — картка з підписаними числами, без гортання вбік */
+@media (max-width:640px){
+  table.budt,table.budt tbody{display:block;width:100%}
+  table.budt thead{display:none}
+  table.budt tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px 10px;padding:10px 12px;border-bottom:1px solid #EEF0F4}
+  table.budt td{display:block;padding:0;border:0;text-align:left;white-space:normal;background:none;min-width:0}
+  table.budt th:first-child,table.budt td:first-child{grid-column:1/-1;position:static;max-width:none;min-width:0;border-right:0;overflow:visible;background:none;margin-bottom:2px}
+  table.budt td:nth-child(n+2):nth-child(-n+6)::before{display:block;font-size:11px;font-weight:400;color:var(--muted);line-height:1.3}
+  table.budt td:nth-child(2)::before{content:"Бюджет"}
+  table.budt td:nth-child(3)::before{content:"Факт"}
+  table.budt td:nth-child(4)::before{content:"Прогноз"}
+  table.budt td:nth-child(5)::before{content:"Разом"}
+  table.budt td:nth-child(6)::before{content:"Відхилення"}
+  table.budt td:nth-child(6){grid-column:2/-1}
+  table.budt td.brule{grid-column:1/-1;min-width:0;max-width:none;margin-top:2px;font-size:13px}
+  table.budt td.brule:empty{display:none}
+  .bhbtn,.blbtn{white-space:normal;overflow:visible;line-height:1.3}
+  .blbtn{padding-left:0}
+  table.budt tr.bline{padding-left:26px}
+  table.budt tr.bhead{background:#F7F8FB}
+  table.budt tr.bhead td,table.budt tr.bhead td:first-child{background:none}
+  table.budt tr.bhead.over td:first-child,table.budt tr.bline.over td:first-child,table.budt tr.bhead.warn td:first-child,table.budt tr.bline.warn td:first-child{box-shadow:none}
+  table.budt tr.bhead.over,table.budt tr.bline.over{box-shadow:inset 4px 0 0 var(--bad)}
+  table.budt tr.bhead.warn,table.budt tr.bline.warn{box-shadow:inset 4px 0 0 #E0A100}
+  table.budt tr.btot{border-top:2px solid var(--line);border-bottom:0}
+  table.budt tr.btot td{border-top:0;background:none}
+  table.budt tr.bcard{display:block;padding:0}
+  table.budt tr.bcard td{display:block}
+  .bcardin{max-width:none;position:static}
+}
 @media (max-width:520px){
   .me .who{display:none}
   .brand span{display:none}
