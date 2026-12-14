@@ -135,6 +135,19 @@ button.linecode{border:0;background:none;padding:0;cursor:pointer;font:inherit;f
 .budtr .budline{margin:7px 0 0}
 .budtr small{color:var(--muted)}
 .budtrnext{margin-top:6px}
+.budtrfc{margin-top:8px}
+.trfchead small{display:block}
+.trfc{display:grid;grid-template-columns:minmax(120px,190px) minmax(60px,1fr) 46px minmax(70px,auto);gap:4px 10px;align-items:center;margin-top:5px}
+.trbar{position:relative;height:12px;border-radius:6px;background:#E6E9F0;overflow:hidden}
+.trbar i{position:absolute;top:0;bottom:0;left:0}
+.trbar .p{background:#E0A100}
+.trfc.ok .trbar .p{background:#2E9E5B}
+.trbar .f{background:#0D4F8B}
+.trbar .need{width:2px;margin-left:-1px;background:#1B1F2A}
+.trfcv{text-align:right;font-variant-numeric:tabular-nums}
+.trfc.low .trfcv{color:#8A6100}
+.trfc.ok .trfcv{color:#1E7B45}
+@media (max-width:640px){.trfc{grid-template-columns:1fr 46px}.trfc .trfcl{grid-column:1/-1}.trfc small{grid-column:1/-1;margin-top:-2px}}
 .budtrbtn{margin-top:6px;padding:4px 0;border:0;background:none;color:#0D4F8B;font:inherit;font-size:13px;cursor:pointer}
 .budtrlist{list-style:none;margin:4px 0 0;padding:0}
 .budtrlist li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--line)}
@@ -350,7 +363,7 @@ table.t td.over{color:var(--bad);font-weight:700}
 </div>
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=1.14.0"></script>
+<script src="app.js?v=1.14.1"></script>
 <script src="https://accounts.google.com/gsi/client" async></script>
 </body>
 </html>
