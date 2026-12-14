@@ -1,4 +1,6 @@
 /* Фінсистема ЦППР — сторінка. Даних і адрес команди тут немає: усе приходить із сервера після входу.
+   Версія 1.14.0 — 15.12.2026: транші донора в «Бюджеті проєкту»: скільки отримано й витрачено, який транш наступний
+     і чи виконано умову його отримання (частка витраченого з останнього траншу або з усього отриманого).
    Версія 1.13.0 — 04.12.2026: бюджет проєкту за розділами і правилом донора (картка проєкту), картка статті з розрахунком
      і обґрунтуванням, очікувана сума для статей без прогнозу; у «Місяці» — підказка, що зміниться в бюджеті від правки гонорару.
    Версія 1.12.0 — 26.11.2026: коментувати будь-яку виплату можуть усі члени правління; керівники проєктів — у своїх.
@@ -45,7 +47,7 @@
   var R = { id: 0, year: 1, month: 2, person: 3, project: 4, rate: 5, hours: 6, sum: 7, status: 8, paid: 9, kind: 10, note: 11, line: 12, noteBy: 13, noteAt: 14 };
 
   var D = null;            // дані з сервера — лише в пам'яті сторінки
-  var S = { sort: {}, listSort: { people: "name", projects: "sum" }, tab: "month", year: 0, month: 0, fLead: "", fProject: "", fPerson: "", fDir: "", dirEdit: false, person: "", project: "", q: "", open: {}, noteOpen: {}, mxOn: false, mxAdd: {}, budPer: {}, budOpen: {}, budLine: "" };
+  var S = { sort: {}, listSort: { people: "name", projects: "sum" }, tab: "month", year: 0, month: 0, fLead: "", fProject: "", fPerson: "", fDir: "", dirEdit: false, person: "", project: "", q: "", open: {}, noteOpen: {}, mxOn: false, mxAdd: {}, budPer: {}, budOpen: {}, budLine: "", budTr: {} };
   var dirty = {}, mx = {};          // dirty: id рядка → {mode: "hours"|"sum", hours, sum, rate}; mx: «рік|місяць|людина|проєкт» → сума з картки
   var busy = false;
 
@@ -365,6 +367,30 @@
     res.alerts.forEach(function (a) { if (a.lvl > res.worst) res.worst = a.lvl; });
     return res;
   }
+  // Транші донора. c — розрахунок за ВЕСЬ проєкт (per ""). Витрачено — факт із файлу бюджету (місяці по «факт по»).
+  // Умова наступного траншу: витратити не менше pct% останнього траншу (попередні — повністю) або pct% усього отриманого.
+  // when — місяць, у якому за фактом і запланованими витратами умову буде виконано (статті «без прогнозу» не враховано).
+  function budTranches(P, c) {
+    var T = P.tranches;
+    if (!T || !T.list || !T.list.length || !c) return null;
+    var got = T.list.filter(function (t) { return t.d; }).sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
+    var wait = T.list.filter(function (t) { return !t.d; });
+    var recv = got.reduce(function (a, t) { return a + (t.a || 0); }, 0), last = got.length ? got[got.length - 1] : null;
+    var ft = P.fact || "0000-00", spent = c.tot.fact, tol = c.tol;
+    var res = { got: got, wait: wait, recv: recv, spent: spent, left: recv - spent, fact: P.fact || "", pct: T.pct || 0, base: T.base === "all" ? "all" : "last", next: wait[0] || null, cond: null };
+    if (res.pct > 0 && last && wait.length) {
+      var all = res.base === "all", prev = recv - (last.a || 0), basis = all ? recv : (last.a || 0);
+      var need = all ? res.pct / 100 * recv : prev + res.pct / 100 * (last.a || 0);
+      var usedAmt = all ? spent : Math.max(0, spent - prev), met = spent >= need - tol, when = "";
+      if (!met) {
+        var mon = {}, cum = spent;
+        c.heads.forEach(function (h) { h.lines.forEach(function (x) { Object.keys(x.mon || {}).forEach(function (ym) { if (ym > ft) mon[ym] = (mon[ym] || 0) + x.mon[ym]; }); }); });
+        Object.keys(mon).sort().forEach(function (ym) { if (when) return; cum += mon[ym]; if (cum >= need - tol) when = ym; });
+      }
+      res.cond = { need: need, used: basis ? usedAmt / basis * 100 : 0, met: met, lack: Math.max(0, need - spent), when: when };
+    }
+    return res;
+  }
   /*BUD-CORE-END*/
   var budCache = {};
   function budExp() { var o = { "Офіс": 1, "Інтернет": 1 }; D.people.forEach(function (p) { if (p.expense) o[p.name] = 1; }); return o; }
@@ -449,6 +475,35 @@
     if (!out.length) return "";
     return '<div class="budlive" data-p="' + esc(code) + '"><div class="budlivehead">Бюджет із вашими змінами <small>ще не збережено · ' + esc(P.text) + '</small></div>' + out.join("") + '</div>';
   }
+  // Транші донора в «Бюджеті проєкту»: отримано, витрачено, наступний транш і умова його отримання
+  var MON_IN = ["січні", "лютому", "березні", "квітні", "травні", "червні", "липні", "серпні", "вересні", "жовтні", "листопаді", "грудні"];
+  function budDmy(d) { return d ? d.slice(8, 10) + "." + d.slice(5, 7) + "." + d.slice(0, 4) : ""; }
+  function budTrBlock(code, rows) {
+    var P = bud(code), t = P && P.tranches ? budTranches(P, budCalc(code, rows, "")) : null;
+    if (!t) return "";
+    var cur = budCurName(P), open = !!S.budTr[code], pc1 = function (v) { return String(Math.round(v)).replace(".", ","); };
+    var fm = t.fact ? MONTHS[+t.fact.slice(5, 7) - 1].toLowerCase() + " " + t.fact.slice(0, 4) : "";
+    var h = '<div class="budtr"><div class="budtrsum"><b>Транші донора.</b> Отримано ' + (t.got.length ? bm(t.recv) + ' ' + esc(cur) + ' (' + t.got.length + ' із ' + (t.got.length + t.wait.length) + ')' : 'ще нічого') +
+      ' · витрачено ' + bm(t.spent) + (fm ? ' <small>(факт по ' + esc(fm) + ')</small>' : ' <small>(факту ще немає)</small>') +
+      (t.got.length ? ' · ' + (t.left >= -0.5 ? 'залишок ' + bm(Math.max(t.left, 0)) : 'витрачено понад отримане: ' + bm(-t.left)) : "") + '</div>';
+    if (t.cond) {
+      var of = t.base === "all" ? "усього отриманого" : "останнього траншу", k = t.cond;
+      h += k.met
+        ? '<div class="budline info">Умову наступного траншу виконано: витрачено ' + pc1(k.used) + '% ' + of + ', треба не менше ' + pc1(t.pct) + '%.</div>'
+        : '<div class="budline warn">Для наступного траншу треба витратити ще ' + bm(k.lack) + ' ' + esc(cur) + ': зараз ' + pc1(k.used) + '% ' + of + ', треба не менше ' + pc1(t.pct) + '%. ' +
+          (k.when ? 'За запланованими витратами — у ' + MON_IN[+k.when.slice(5, 7) - 1] + ' ' + k.when.slice(0, 4) + '.' : 'За запланованими витратами цього не станеться.') + '</div>';
+    }
+    if (t.next) h += '<div class="budtrnext">Наступний: <b>' + esc(t.next.n) + '</b>' + (t.next.a ? ' — ' + bm(t.next.a) + ' ' + esc(cur) : "") + (t.next.due ? ' · ' + esc(t.next.due) : "") + '</div>';
+    else if (t.got.length) h += '<div class="budtrnext">Усі транші отримано.</div>';
+    h += '<button class="budtrbtn" type="button" data-act="budtr" aria-expanded="' + open + '">' + (open ? "▾" : "▸") + ' Усі транші</button>';
+    if (open) {
+      h += '<ul class="budtrlist">' + t.got.concat(t.wait).map(function (x) {
+        return '<li class="' + (x.d ? "got" : "wait") + '"><span><b>' + esc(x.n) + '</b> <small>' + (x.d ? 'отримано ' + budDmy(x.d) : 'очікується' + (x.due ? ': ' + esc(x.due) : "")) + '</small>' +
+          (x.note ? '<small class="trnote">' + esc(x.note) + '</small>' : "") + '</span><span class="tra">' + (x.a ? bm(x.a) : "") + '</span></li>';
+      }).join("") + '</ul>';
+    }
+    return h + '</div>';
+  }
   // Блок «Бюджет проєкту» в картці проєкту
   function budBlock(code, rows) {
     var P = bud(code); if (!P) return "";
@@ -460,6 +515,7 @@
         '<button type="button" data-act="budper" data-v="all" aria-pressed="' + (per === "") + '">увесь проєкт</button></div><small>Донор рахує бюджет за роками.</small></div>';
     }
     c.alerts.forEach(function (a) { if (a.lvl >= 1 && !a.head) h += '<div class="budline ' + BUD_LVL[a.lvl] + '">' + esc(a.text) + '.</div>'; });
+    h += budTrBlock(code, rows);
     h += '<div class="tw"><table class="t budt"><thead><tr><th>Розділ і стаття</th><th>Бюджет</th><th>Факт</th><th>Прогноз</th><th>Разом</th><th>Відхилення</th><th>За правилом донора</th></tr></thead><tbody>';
     c.heads.forEach(function (hd) {
       var open = !!S.budOpen[code + "|" + hd.code];
@@ -1317,6 +1373,7 @@
       render(); if (act !== "back") window.scrollTo(0, 0);
     }
     else if (act === "budper") { S.budPer[S.project] = v; keepScroll(render); }
+    else if (act === "budtr") { S.budTr[S.project] = !S.budTr[S.project]; keepScroll(render); }
     else if (act === "budhead") { var hk = S.project + "|" + v; S.budOpen[hk] = !S.budOpen[hk]; keepScroll(render); }
     else if (act === "budline") { var lk = S.project + "|" + v; S.budLine = S.budLine === lk ? "" : lk; keepScroll(render); }
     else if (act === "budfc" || act === "budfcdel") {
