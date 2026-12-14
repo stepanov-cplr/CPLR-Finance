@@ -1,4 +1,6 @@
 /* Фінсистема ЦППР — сторінка. Даних і адрес команди тут немає: усе приходить із сервера після входу.
+   Версія 1.14.1 — 15.12.2026: транші — окремий рядок із прогнозом: скільки відсотків буде витрачено на кінець найближчих місяців
+     (смужка: синє — уже витрачено, далі — прогноз; зелений — умову буде виконано, жовтий — ще ні; риска — потрібний відсоток).
    Версія 1.14.0 — 15.12.2026: транші донора в «Бюджеті проєкту»: скільки отримано й витрачено, який транш наступний
      і чи виконано умову його отримання (частка витраченого з останнього траншу або з усього отриманого).
    Версія 1.13.0 — 04.12.2026: бюджет проєкту за розділами і правилом донора (картка проєкту), картка статті з розрахунком
@@ -370,6 +372,7 @@
   // Транші донора. c — розрахунок за ВЕСЬ проєкт (per ""). Витрачено — факт із файлу бюджету (місяці по «факт по»).
   // Умова наступного траншу: витратити не менше pct% останнього траншу (попередні — повністю) або pct% усього отриманого.
   // when — місяць, у якому за фактом і запланованими витратами умову буде виконано (статті «без прогнозу» не враховано).
+  // fc — прогноз на кінець кожного наступного місяця (до місяця, коли умову буде виконано, не більше чотирьох): { ym, used %, ok }.
   function budTranches(P, c) {
     var T = P.tranches;
     if (!T || !T.list || !T.list.length || !c) return null;
@@ -381,13 +384,18 @@
     if (res.pct > 0 && last && wait.length) {
       var all = res.base === "all", prev = recv - (last.a || 0), basis = all ? recv : (last.a || 0);
       var need = all ? res.pct / 100 * recv : prev + res.pct / 100 * (last.a || 0);
-      var usedAmt = all ? spent : Math.max(0, spent - prev), met = spent >= need - tol, when = "";
+      var usedAmt = all ? spent : Math.max(0, spent - prev), met = spent >= need - tol, when = "", fc = [];
       if (!met) {
         var mon = {}, cum = spent;
         c.heads.forEach(function (h) { h.lines.forEach(function (x) { Object.keys(x.mon || {}).forEach(function (ym) { if (ym > ft) mon[ym] = (mon[ym] || 0) + x.mon[ym]; }); }); });
-        Object.keys(mon).sort().forEach(function (ym) { if (when) return; cum += mon[ym]; if (cum >= need - tol) when = ym; });
+        Object.keys(mon).sort().forEach(function (ym) {
+          if (when) return;
+          cum += mon[ym];
+          if (cum >= need - tol) when = ym;
+          if (fc.length < 4) fc.push({ ym: ym, used: basis ? (all ? cum : Math.max(0, cum - prev)) / basis * 100 : 0, ok: cum >= need - tol });
+        });
       }
-      res.cond = { need: need, used: basis ? usedAmt / basis * 100 : 0, met: met, lack: Math.max(0, need - spent), when: when };
+      res.cond = { need: need, used: basis ? usedAmt / basis * 100 : 0, met: met, lack: Math.max(0, need - spent), when: when, fc: fc };
     }
     return res;
   }
@@ -492,6 +500,13 @@
         ? '<div class="budline info">Умову наступного траншу виконано: витрачено ' + pc1(k.used) + '% ' + of + ', треба не менше ' + pc1(t.pct) + '%.</div>'
         : '<div class="budline warn">Для наступного траншу треба витратити ще ' + bm(k.lack) + ' ' + esc(cur) + ': зараз ' + pc1(k.used) + '% ' + of + ', треба не менше ' + pc1(t.pct) + '%. ' +
           (k.when ? 'За запланованими витратами — у ' + MON_IN[+k.when.slice(5, 7) - 1] + ' ' + k.when.slice(0, 4) + '.' : 'За запланованими витратами цього не станеться.') + '</div>';
+      if (!k.met && k.fc.length) {
+        var w = function (v) { return Math.max(0, Math.min(100, v)).toFixed(1); }, gen = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня"];
+        h += '<div class="budtrfc"><div class="trfchead">Прогноз: скільки буде витрачено з ' + of + ' <small>синє — уже витрачено, далі — заплановані витрати; риска — потрібні ' + pc1(t.pct) + '%</small></div>' + k.fc.map(function (f) {
+          return '<div class="trfc ' + (f.ok ? "ok" : "low") + '"><span class="trfcl">на кінець ' + gen[+f.ym.slice(5, 7) - 1] + ' ' + f.ym.slice(0, 4) + '</span><span class="trbar" role="img" aria-label="' + pc1(f.used) + '% із потрібних ' + pc1(t.pct) + '%">' +
+            '<i class="p" style="width:' + w(f.used) + '%"></i><i class="f" style="width:' + w(k.used) + '%"></i><i class="need" style="left:' + w(t.pct) + '%"></i></span><b class="trfcv">' + pc1(f.used) + '%</b><small>' + (f.ok ? "умову буде виконано" : "ще мало") + '</small></div>';
+        }).join("") + '</div>';
+      }
     }
     if (t.next) h += '<div class="budtrnext">Наступний: <b>' + esc(t.next.n) + '</b>' + (t.next.a ? ' — ' + bm(t.next.a) + ' ' + esc(cur) : "") + (t.next.due ? ' · ' + esc(t.next.due) : "") + '</div>';
     else if (t.got.length) h += '<div class="budtrnext">Усі транші отримано.</div>';
