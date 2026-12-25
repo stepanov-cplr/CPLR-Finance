@@ -1,4 +1,6 @@
 /* Фінсистема ЦППР — сторінка. Даних і адрес команди тут немає: усе приходить із сервера після входу.
+   Версія 1.17.0 — 25.12.2026: у «Році» — «Баланс внесків у ЦППР»: скільки люди внесли, скільки виплачено з коштів ЦППР тим, у кого
+     не було інших доходів, різниця за місяць і наростаючим підсумком; там само — внески за людьми (раніше були в «Передано колегам…»).
    Версія 1.16.0 — 25.12.2026: у «Році» першою — таблиця «Отримано фактично»: скільки людина отримала насправді,
      тобто з іншими періодами, стороннім і доплатами, мінус передане колегам, внески й витрати на ЦППР; те саме число, що в картці
      людини. Під нею згорнуто — «Звідки різниця». Бачать адміни й члени правління.
@@ -1183,6 +1185,7 @@
           (seesOutRows() ? " Передане колегам і внески тут не відняті — див. «Отримано фактично»." : "") + " Офіс та Інтернет — витрати, не люди." + (S.fLead || S.fProject || D.me.role === "pm" ? " Показано лише " + (S.fLead || S.fProject ? "вибрані" : "ваші") + " проєкти." : "")) +
         matrix(Object.keys(own.reduce(function (o, r) { o[r[R.person]] = 1; return o; }, {})).sort(uk),
           function (n) { return own.filter(function (r) { return r[R.person] === n; }); }, "Людина", "person") + '</div>') +
+      balBlock(outs.filter(function (r) { return isContrib(r[R.project]); })) +
       loadBlock(own) +
       (prior.length ? '<div class="block"><h2>З інших періодів <small>виплати ЦППР за роботу в інших місяцях</small></h2>' +
         about("Гроші, які людина отримала цього місяця за роботу в інших місяцях; години за них тут не рахуються. У «За людьми» не входять, у загальну суму людини — входять.") +
@@ -1232,27 +1235,57 @@
         '</tr></tbody></table></div></details>' : "") + '</div>';
   }
 
-  // Передано колегам і внески: таблиця по людях і звірка (сума доплат за місяць має дорівнювати переданому колегам)
+  // Баланс внесків у ЦППР (1.17.0). Плюс у «Внеску» — людина внесла, мінус — виплачено з коштів ЦППР.
+  // Наростаючий підсумок переходить із року в рік (рахується від першого внеску в системі).
+  function balBlock(cons) {
+    if (!seesOutRows() || (S.fProject && !cons.length)) return "";
+    var who = function (r) { return (!S.fPerson || r[R.person] === S.fPerson) && passDir(r[R.person]); };
+    var open = sumShown(D.rows.filter(function (r) { return r[R.year] < S.year && isContrib(r[R.project]) && who(r); }));
+    if (!cons.length && Math.abs(open) < 0.5) return "";
+    var inn = new Array(12).fill(0), out = new Array(12).fill(0), all = new Array(12).fill(0), bal, cum = [], run = open;
+    cons.forEach(function (r) { var v = shown(r); (v > 0 ? inn : out)[r[R.month] - 1] += v; });
+    // «ЦППР» не має керівника, тому фільтр «Керівник» цього рядка не стосується
+    D.rows.forEach(function (r) { if (r[R.year] === S.year && r[R.project] === "ЦППР" && who(r)) all[r[R.month] - 1] += r[R.sum] || 0; });
+    bal = inn.map(function (v, k) { return v + out[k]; });
+    bal.forEach(function (v) { run += v; cum.push(run); });
+    var add = function (a, b) { return a + b; };
+    var tr = function (label, arr, last, cls, sign, always) {
+      var td = function (v, k) {
+        var c = [k !== undefined && isCur(S.year, k + 1) ? "cur" : "", sign && Math.round(v) < 0 ? "neg" : "", !Math.round(v) && !always ? "z" : ""].filter(String).join(" ");
+        return '<td' + (c ? ' class="' + c + '"' : "") + '>' + (Math.round(v) || always ? (sign ? moneyPlus(v) : money(v)) : "–") + '</td>';
+      };
+      return '<tr class="fix' + (cls ? " " + cls : "") + '"><td>' + label + '</td>' + arr.map(td).join("") + td(last) + '</tr>';
+    };
+    var names = {}; cons.forEach(function (r) { names[r[R.person]] = 1; });
+    return '<div class="block balblock"><h2>Баланс внесків у ЦППР <small>' + S.year + ' рік, грн</small></h2>' +
+      about("Чи вистачає внесків людей на гонорари й доплати, які ЦППР платить зі своїх коштів тим, у кого не було інших доходів. «За місяць» = внесено − виплачено. «Наростаючим» — скільки назбиралося на кінець місяця: плюс — внесли більше, мінус — виплатили більше." +
+        (Math.abs(open) > 0.5 ? " З попередніх років перейшло " + moneyPlus(open) + "." : "") + " Місяці, за які ще не заплачено, — за планом. Нижній рядок — лише для порівняння, у баланс не входить: усі виплати з проєкту «ЦППР», зокрема офіс, інтернет та інші гонорари.") +
+      '<div class="tw"><table class="t balt"><thead><tr><th>Що</th>' + MSHORT.map(function (m) { return '<th>' + m + '</th>'; }).join("") + '<th>За рік</th></tr></thead><tbody>' +
+      tr("Внесено", inn, inn.reduce(add, 0), "", true) + tr("Виплачено", out, out.reduce(add, 0), "", true) +
+      tr("За місяць", bal, bal.reduce(add, 0), "total", true) + tr("Наростаючим", cum, run, "total", true, true) +
+      tr("Усі виплати «ЦППР»", all, all.reduce(add, 0), "hours") + '</tbody></table></div>' +
+      (cons.length ? '<p class="legend about contribnote"><b>Хто вніс і хто отримав.</b> Плюс — людина внесла в ЦППР (віднімається від її суми), мінус — отримала гонорар чи доплату з коштів ЦППР. «Разом» — баланс людини за рік.</p>' +
+        matrix(Object.keys(names).sort(uk), function (n) { return cons.filter(function (r) { return r[R.person] === n; }); }, "Людина", "person", null, { shown: true }) : "") + '</div>';
+  }
+
+  // Передано колегам і витрати на ЦППР: таблиця по людях і звірка (сума доплат за місяць має дорівнювати переданому колегам)
   function outBlock(outs, bonus) {
-    if (!seesOutRows() || (!outs.length && !bonus.length)) return "";
+    if (!seesOutRows()) return "";
     var lab = {}; // «Людина — що» → рядки (передано колегам, витрати на ЦППР)
-    var cons = outs.filter(function (r) { return isContrib(r[R.project]); }), rest = outs.filter(function (r) { return !isContrib(r[R.project]); });
+    var rest = outs.filter(function (r) { return !isContrib(r[R.project]); });
     rest.forEach(function (r) { var k = r[R.person] + " — " + ({ "передано": "передано", "витрати": "витрати" }[project(r[R.project]).out] || "інше"); (lab[k] = lab[k] || []).push(r); });
+    if (!rest.length && !bonus.length) return "";
     var tbl = rest.length ? matrix(Object.keys(lab).sort(uk), function (k) { return lab[k]; }, "Людина — що") : "";
-    // Внески — окремою таблицею: знак як у файлі, «Разом» — внески мінус виплати з коштів ЦППР
-    var cn = {}; cons.forEach(function (r) { cn[r[R.person]] = 1; });
-    var ctbl = cons.length ? '<p class="legend contribnote" style="padding:10px 12px 0"><b>Внески в ЦППР.</b> ' + CONTRIB_NOTE + ' «Разом» — внески мінус виплати з коштів ЦППР.</p>' +
-      matrix(Object.keys(cn).sort(uk), function (n) { return cons.filter(function (r) { return r[R.person] === n; }); }, "Людина", "person", null, { shown: true }) : "";
     var miss = [];
     MSHORT.forEach(function (mn, i) {
       var b = bonus.filter(function (r) { return r[R.month] === i + 1; }).reduce(function (a, r) { return a + (r[R.sum] || 0); }, 0);
       var g = -outs.filter(function (r) { return r[R.month] === i + 1 && project(r[R.project]).out === "передано"; }).reduce(function (a, r) { return a + (r[R.sum] || 0); }, 0);
       if (Math.abs(b - g) > 0.5) miss.push(mn + ": доплати " + money(b) + ", передано колегам " + money(g));
     });
-    return '<div class="block"><h2>Передано колегам, внески й витрати на ЦППР <small>ведуться у файлі «Виплати»</small></h2>' +
-      about("Гроші, які людина отримала, але не залишила собі. «Передано» — частина заробленого, перерахована колегам (у них це «Доплата»); «витрати» — гроші з гонорару, витрачені на потреби ЦППР чи проєкту. Тому вони з мінусом. Внески — окремою таблицею нижче.") +
+    return '<div class="block"><h2>Передано колегам і витрати на ЦППР <small>ведуться у файлі «Виплати»</small></h2>' +
+      about("Гроші, які людина отримала, але не залишила собі. «Передано» — частина заробленого, перерахована колегам (у них це «Доплата»); «витрати» — гроші з гонорару, витрачені на потреби ЦППР чи проєкту. Тому вони з мінусом. Внески — у «Балансі внесків у ЦППР».") +
       (miss.length ? '<p class="warnline">Доплати й передане колегам не збігаються — десь записано лише з одного боку. ' + miss.join(" · ") + '</p>' : (bonus.length ? '<p class="legend" style="padding:6px 12px 0">Доплати й передане колегам за кожен місяць збігаються.</p>' : "")) +
-      (tbl || ctbl ? tbl + ctbl : '<div class="empty">Переданого колегам і внесків за ' + S.year + ' рік не записано.</div>') + '</div>';
+      (tbl || '<div class="empty">Переданого колегам і витрат за ' + S.year + ' рік не записано.</div>') + '</div>';
   }
 
   // Залучення людей за місяцями року
@@ -1285,7 +1318,7 @@
   function tableKey(i) { return S.tab + "|" + (S.person || S.project || "") + "|" + i; }
   function sortTable(tbl, col, dir) {
     var tb = tbl.tBodies[0]; if (!tb) return;
-    var rows = Array.prototype.slice.call(tb.rows), fixed = rows.filter(function (r) { return /\b(total|hours)\b/.test(r.className); });
+    var rows = Array.prototype.slice.call(tb.rows), fixed = rows.filter(function (r) { return /\b(total|hours|fix)\b/.test(r.className); });
     var data = rows.filter(function (r) { return fixed.indexOf(r) < 0; });
     data.sort(function (a, b) {
       var x = cellVal(a.cells[col]), y = cellVal(b.cells[col]);
