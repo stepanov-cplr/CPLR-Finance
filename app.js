@@ -1,4 +1,6 @@
 /* Фінсистема ЦППР — сторінка. Даних і адрес команди тут немає: усе приходить із сервера після входу.
+   Версія 1.19.1 — 26.12.2026: таблиці «рядки × 12 місяців» (у «Році», картці людини й картці проєкту) на широкому екрані
+     вміщаються без гортання вбік: щільніші клітинки й трохи менший шрифт (клас m12 в index.html). Цифри не змінювалися.
    Версія 1.19.0 — 26.12.2026: мінус у «Внеску» — усе, що людині сплачено з рахунку ЦППР (зарплата, гонорар, доплата), — так і підписано. Зарплата штатних у мінусі — з податками.
      Доплата штатному понад зарплату ведеться у «Виплатах» окремим рядком проєкту «ЦППР доплата»: у «Внески й витрати ЦППР» вона йде в «Гонорари»,
      а рядок «ЦППР» штатного лишається чистою зарплатою, як у «ЗП-розписі».
@@ -803,7 +805,7 @@
     }).join("") +
       '<td>' + (opt.shown ? moneyPlus : money)(tot.reduce(function (a, b) { return a + b; }, 0)) + '</td></tr>';
     if (opt.after) body += opt.after;
-    return '<div class="tw"><table class="t' + (ed ? " mxt" : "") + '"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>';
+    return '<div class="tw"><table class="t' + (ed ? " mxt" : " m12") + '"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>';
   }
 
   // ── Вкладка «Місяць» ──────────────────────────────────
@@ -1213,7 +1215,7 @@
       outBlock(outs, bonus) +
       '<div class="block"><h2>Що оплачено і що попереду</h2>' +
       about("Виплати через ЦППР за станом: «Оплачено» — гроші перераховано; «Підтверджено» — години підтверджено, оплати ще не було; «План» — ще не підтверджено. Три рядки разом — усі виплати в проєктах ЦППР за місяць.") +
-      '<div class="tw"><table class="t"><thead><tr><th>Статус</th>' +
+      '<div class="tw"><table class="t m12"><thead><tr><th>Статус</th>' +
       MSHORT.map(function (m) { return '<th>' + m + '</th>'; }).join("") + '<th>Разом</th></tr></thead><tbody>' +
       line("Оплачено", per.paid) + line("Підтверджено", per.ok) + line("План", per.plan) + '</tbody></table></div></div>' +
       notesBlock(yr) + budYearBlock((D.budget ? D.budget.projects : []).map(function (P) { return P.project; }).filter(passProject)) + overBlock(Object.keys(overCodes).sort(uk)) + projBlock +
@@ -1335,7 +1337,7 @@
     body += '<tr class="hours"><td>Норма годин</td>' + MSHORT.map(function (_, i) { return '<td>' + norm(S.year, i + 1) + '</td>'; }).join("") + '<td>' + yearNorm + '</td></tr>';
     return '<div class="block"><h2>Залучення людей <small>години в проєктах ЦППР ÷ норма годин місяця (робочі дні × 8)' + (over ? ' · понад 100% хоча б раз: ' + over : "") + '</small></h2>' +
       about("Яку частину робочого часу місяця людина зайнята в проєктах ЦППР: 100% — повна зайнятість, понад 100% — червоним. Години гонорару = сума ÷ ставка, години штатних — із ЗП-розпису. Робота на стороні не враховується.") +
-      '<div class="tw"><table class="t"><thead><tr><th>Людина</th>' + MSHORT.map(function (m) { return '<th>' + m + '</th>'; }).join("") + '<th>За рік</th></tr></thead><tbody>' + body + '</tbody></table></div></div>';
+      '<div class="tw"><table class="t m12"><thead><tr><th>Людина</th>' + MSHORT.map(function (m) { return '<th>' + m + '</th>'; }).join("") + '<th>За рік</th></tr></thead><tbody>' + body + '</tbody></table></div></div>';
   }
 
   // ── Сортування таблиць: клік по заголовку стовпця ─────
