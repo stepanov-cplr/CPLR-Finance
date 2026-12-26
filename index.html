@@ -276,6 +276,8 @@ table.t td.over{color:var(--bad);font-weight:700}
 table.balt{font-size:12px}table.balt th,table.balt td{padding:7px 4px}table.balt th:first-child,table.balt td:first-child{padding-left:12px}
 table.balt td.neg{color:#9A2F2C}
 table.balt td:first-child{white-space:normal;overflow:visible}
+/* 1.19.1: таблиці «рядки × 12 місяців» — щільніше, щоб на широкому екрані всі місяці й «Разом» було видно без гортання вбік */
+@media (min-width:900px){table.m12{font-size:12px}table.m12 th,table.m12 td{padding:7px 4px}table.m12 th:first-child,table.m12 td:first-child{padding-left:12px;padding-right:8px}table.m12 th:last-child,table.m12 td:last-child{padding-right:10px}}
 .block .about{margin:0;padding:8px 12px;max-width:900px}
 .empty{padding:36px 16px;text-align:center;color:var(--muted)}
 .loading{padding:60px 16px;text-align:center;color:var(--muted)}
@@ -373,7 +375,7 @@ table.balt td:first-child{white-space:normal;overflow:visible}
 </div>
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=1.19.0"></script>
+<script src="app.js?v=1.19.1"></script>
 <script src="https://accounts.google.com/gsi/client" async></script>
 </body>
 </html>
