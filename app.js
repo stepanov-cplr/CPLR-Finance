@@ -1,4 +1,7 @@
 /* Фінсистема ЦППР — сторінка. Даних і адрес команди тут немає: усе приходить із сервера після входу.
+   Версія 1.23.0 — 29.12.2026: «Внески й витрати ЦППР» — податки на зарплату окремим рядком (рядок «Податки ЦППР» у «Виплатах»), зарплата — «на руки»;
+     новий рядок «Сайт, хостинг, інше» — решта витрат ЦППР (вид «витрати» в аркуші «Люди», крім офісу та інтернету). Рядок «Зарплата ЦППР» тепер —
+     лише «на руки» тих штатних, хто не має свого рядка. Рік без рядка «Податки ЦППР» показується, як раніше.
    Версія 1.22.0 — 29.12.2026 (потрібен сервер 1.22.0): роль «керівник напряму» — люди свого напряму в усіх проєктах, без бюджетів;
      змінює години на поточний і наступні місяці, додає людину в інший проєкт, місяць не підтверджує. У «Розсилці» — лист за командою.
    Версія 1.21.0 — 29.12.2026 (потрібен сервер 1.21.0):
@@ -147,10 +150,10 @@
       if (!res || !res.ok) throw new Error("DATA");
       D = res;
       D.rows.forEach(normRow);
-      // «Зарплата ЦППР» — податки й решта зарплати, не виплата людині: лише для «Внески й витрати ЦППР», в інших таблицях зарплата «на руки»
-      D.payroll = D.rows.filter(function (r) { return r[R.person] === PAYROLL_REST; });
-      D.rows = D.rows.filter(function (r) { return r[R.person] !== PAYROLL_REST; });
-      D.people = D.people.filter(function (p) { return p.name !== PAYROLL_REST; });
+      // «Податки ЦППР» і «Зарплата ЦППР» — не виплата людині з довідника: лише для «Внески й витрати ЦППР», в інших таблицях зарплата «на руки»
+      D.payroll = D.rows.filter(function (r) { return isPayroll(r[R.person]); });
+      D.rows = D.rows.filter(function (r) { return !isPayroll(r[R.person]); });
+      D.people = D.people.filter(function (p) { return !isPayroll(p.name); });
       var t = String(res.today || "").split("-");
       if (!S.year) { S.year = +t[0] || new Date().getFullYear(); S.month = +t[1] || 1; }
       if (!S.filterSet) { S.fLead = res.me.role === "board" && res.me.lead ? res.me.lead : ""; S.filterSet = true; }
@@ -182,7 +185,11 @@
   // мінус — сплачено людині з рахунку ЦППР (зарплата, гонорар чи доплата; 1.19.0). Після normRow у r[R.sum] — те, що рядок змінює в сумі людини
   // (внесок віднімається; виплата з рахунку ЦППР — 0, бо вона вже є в рядках проєкту «ЦППР»), у r[R.show] — число для показу.
   var CONTRIB_NOTE = "У «Внеску» плюс — внесок людини в ЦППР (віднімається від її суми), мінус — сплачено з рахунку ЦППР за людину: зарплата разом із податками (ПДФО, військовий збір, ЄСВ), гонорар чи доплата (суми людини не змінює: те, що вона отримала «на руки», вже є в рядках проєкту «ЦППР»).";
-  var PAYROLL_REST = "Зарплата ЦППР"; // рядок «Виплат»: зарплата ЦППР з податками мінус те, що люди мають у своїх рядках «на руки»
+  // Рядки «Виплат» (1.23.0): податки (ПДФО, військовий збір, ЄСВ) на всю зарплату ЦППР і «на руки» тих штатних, хто не має свого рядка.
+  // До 1.23.0 обидва були одним рядком «Зарплата ЦППР»; рік, де «Податків ЦППР» немає, показується по-старому.
+  var PAYROLL_TAX = "Податки ЦППР", PAYROLL_REST = "Зарплата ЦППР";
+  function isPayroll(name) { return name === PAYROLL_TAX || name === PAYROLL_REST; }
+  function isOffice(name) { return /^(Офіс|Інтернет)/.test(name); }
   function isContrib(code) { return project(code).out === "внесок"; }
   // Власні кошти ЦППР: проєкт «ЦППР» і його підрядки («ЦППР доплата» — доплата штатному понад зарплату; 1.19.0)
   function isCppr(code) { code = String(code || ""); return code === "ЦППР" || code.indexOf("ЦППР ") === 0; }
@@ -1311,9 +1318,9 @@
 
   // Внески й витрати ЦППР (1.18.0). Внесено — плюси «Внеску»; витрати — усі виплати проєкту «ЦППР» і його підрядків (1.19.0).
   // Мінуси «Внеску» окремо не віднімаються: ці гроші вже є в рядку проєкту «ЦППР».
-  // Рядок «Зарплата ЦППР» у «Виплатах» = «З бюджету» в «ЗП-розписі» − «на руки» тих, хто має свій рядок «ЦППР».
+  // Податки — рядок «Податки ЦППР» («З бюджету» − «на руки» в «ЗП-розписі»); «на руки» — рядки людей і «Зарплата ЦППР» (1.23.0).
   function cpprCosts(year) {
-    var z = function () { return new Array(12).fill(0); }, o = { inn: z(), pay: z(), fee: z(), office: z(), tax: false }, top = {};
+    var z = function () { return new Array(12).fill(0); }, o = { inn: z(), pay: z(), fee: z(), office: z(), other: z(), taxes: z(), tax: false, split: false }, top = {};
     var rows = D.rows.filter(function (r) { return r[R.year] === year; });
     rows.forEach(function (r) {
       if (!isContrib(r[R.project])) return;
@@ -1323,20 +1330,20 @@
     rows.forEach(function (r) {
       if (!isCppr(r[R.project])) return;
       var v = r[R.sum] || 0, k = r[R.month] - 1, n = r[R.person];
-      if (isExpense(n)) o.office[k] += v;
+      if (isExpense(n)) o[isOffice(n) ? "office" : "other"][k] += v;
       else if (r[R.project] === "ЦППР" && isSalary(r)) { // зарплата — лише рядок «ЦППР» штатного. Старий запис: доплата всередині цього рядка, а мінус у «Внеску» менший за нього, — тоді мінус і є доплатою
         var t = top[n + "|" + k] || 0; if (t > v - 1) t = 0;
         o.fee[k] += t; o.pay[k] += v - t;
       }
       else o.fee[k] += v;
     });
-    D.payroll.forEach(function (r) { if (r[R.year] === year && r[R.sum]) { o.pay[r[R.month] - 1] += r[R.sum]; o.tax = true; } });
+    D.payroll.forEach(function (r) { if (r[R.year] !== year || !r[R.sum]) return; o.tax = true; if (r[R.person] === PAYROLL_TAX) { o.split = true; o.taxes[r[R.month] - 1] += r[R.sum]; } else o.pay[r[R.month] - 1] += r[R.sum]; });
     return o;
   }
   function balBlock(cons) {
     if (!seesOutRows() || (S.fProject && !cons.length)) return "";
     var o = cpprCosts(S.year), add = function (a, b) { return a + b; }, tot = function (a) { return a.reduce(add, 0); }, neg = function (a) { return a.map(function (v) { return -v; }); };
-    var all = o.pay.map(function (v, k) { return v + o.fee[k] + o.office[k]; }), run = 0;
+    var all = o.pay.map(function (v, k) { return v + o.taxes[k] + o.fee[k] + o.office[k] + o.other[k]; }), run = 0;
     var bal = o.inn.map(function (v, k) { return v - all[k]; }), cum = bal.map(function (v) { return run += v; });
     var whole = !S.fPerson && !S.fDir && (tot(o.inn) || tot(all)); // витрати ЦППР на людину чи напрям не діляться
     if (!whole && !cons.length) return "";
@@ -1349,11 +1356,11 @@
     };
     var names = {}; cons.forEach(function (r) { names[r[R.person]] = 1; });
     var h = '<div class="block balblock"><h2>' + (whole ? "Внески й витрати ЦППР" : "Внески в ЦППР") + ' <small>' + S.year + ' рік, грн</small></h2>';
-    if (whole) h += about("Скільки люди внесли в ЦППР і скільки ЦППР витратив зі своїх коштів, а не з проєктів. " + (o.tax ? "Зарплата тут — уся, що її платить ЦППР: «на руки» разом із податками (ПДФО, військовий збір, ЄСВ), за «ЗП-розписом». Тому вона більша, ніж у «За людьми», де зарплата «на руки» й без частини штатних. " : "") + "Гонорари — решта виплат із проєкту «ЦППР», зокрема доплати штатним; офіс — разом зі львівським. «За місяць» = внесено − витрати; «Наростаючим» — те саме від початку року. Мінус — не борг: цю частину ЦППР покриває іншими своїми коштами." +
+    if (whole) h += about("Скільки люди внесли в ЦППР і скільки ЦППР витратив зі своїх коштів, а не з проєктів. " + (o.split ? "Зарплата — «на руки», податки (ПДФО, військовий збір, ЄСВ) — окремим рядком, за «ЗП-розписом»; тут уся зарплата, яку платить ЦППР, зокрема штатних, яких немає в «За людьми». " : o.tax ? "Зарплата тут — уся, що її платить ЦППР: «на руки» разом із податками (ПДФО, військовий збір, ЄСВ), за «ЗП-розписом». Тому вона більша, ніж у «За людьми», де зарплата «на руки» й без частини штатних. " : "") + "Гонорари — решта виплат із проєкту «ЦППР», зокрема доплати штатним; офіс — разом зі львівським; «Сайт, хостинг, інше» — обслуговування сайту, хостинг, програми, звʼязок, комісії банку. «За місяць» = внесено − витрати; «Наростаючим» — те саме від початку року. Мінус — не борг: цю частину ЦППР покриває іншими своїми коштами." +
         (tot(o.inn) > 0.5 && tot(all) > 0.5 ? " За рік внески покривають " + Math.round(tot(o.inn) / tot(all) * 100) + "% витрат." : "") + " Місяці, за які ще не заплачено, — за планом.") +
-      (o.tax ? "" : '<p class="warnline">Зарплата тут поки «на руки», без податків: у «Виплатах» за ' + S.year + ' рік немає рядка «' + PAYROLL_REST + '».</p>') +
+      (o.tax ? "" : '<p class="warnline">Зарплата тут поки «на руки», без податків: у «Виплатах» за ' + S.year + ' рік немає рядка «' + PAYROLL_TAX + '».</p>') +
       '<div class="tw"><table class="t balt"><thead><tr><th>Що</th>' + MSHORT.map(function (m) { return '<th>' + m + '</th>'; }).join("") + '<th>За рік</th></tr></thead><tbody>' +
-      tr("Внесено", o.inn, tot(o.inn)) + tr(o.tax ? "Зарплата з податками" : "Зарплата «на руки»", neg(o.pay), -tot(o.pay)) + tr("Гонорари", neg(o.fee), -tot(o.fee)) + tr("Офіс та інтернет", neg(o.office), -tot(o.office)) +
+      tr("Внесено", o.inn, tot(o.inn)) + tr(o.tax && !o.split ? "Зарплата з податками" : "Зарплата «на руки»", neg(o.pay), -tot(o.pay)) + (o.split ? tr("Податки на зарплату", neg(o.taxes), -tot(o.taxes)) : "") + tr("Гонорари", neg(o.fee), -tot(o.fee)) + tr("Офіс та інтернет", neg(o.office), -tot(o.office)) + (tot(o.other) ? tr("Сайт, хостинг, інше", neg(o.other), -tot(o.other)) : "") +
       tr("Разом витрати", neg(all), -tot(all), "total") + tr("За місяць", bal, tot(bal), "total") + tr("Наростаючим", cum, run, "total", true) + '</tbody></table></div>';
     return h + (cons.length ? '<p class="legend about contribnote"><b>Хто вніс і хто отримав.</b> Плюс — людина внесла в ЦППР (віднімається від її суми), мінус — за неї сплачено з рахунку ЦППР: зарплату разом із податками (ПДФО, військовий збір, ЄСВ, за «ЗП-розписом»), гонорар чи доплату. Тому мінус штатного більший за його зарплату «на руки». «Разом» — баланс людини за рік.</p>' +
         matrix(Object.keys(names).sort(uk), function (n) { return cons.filter(function (r) { return r[R.person] === n; }); }, "Людина", "person", null, { shown: true }) : "") + '</div>';
