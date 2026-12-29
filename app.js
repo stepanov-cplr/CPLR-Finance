@@ -1,4 +1,6 @@
 /* Фінсистема ЦППР — сторінка. Даних і адрес команди тут немає: усе приходить із сервера після входу.
+   Версія 1.22.0 — 29.12.2026 (потрібен сервер 1.22.0): роль «керівник напряму» — люди свого напряму в усіх проєктах, без бюджетів;
+     змінює години на поточний і наступні місяці, додає людину в інший проєкт, місяць не підтверджує. У «Розсилці» — лист за командою.
    Версія 1.21.0 — 29.12.2026 (потрібен сервер 1.21.0):
      Залучення понад 100% у «Місяці»: спокійне попередження під людиною, зберегти можна завжди. Хто бачить усі проєкти — бачить відсоток;
      керівник проєкту — лише позначку «понад 100%», після збереження (щоб з відсотка не вираховувалися чужі години). Адмінові — список «Понад 100%».
@@ -71,7 +73,7 @@
   var R = { id: 0, year: 1, month: 2, person: 3, project: 4, rate: 5, hours: 6, sum: 7, status: 8, paid: 9, kind: 10, note: 11, line: 12, noteBy: 13, noteAt: 14, show: 15 };
 
   var D = null;            // дані з сервера — лише в пам'яті сторінки
-  var S = { sort: {}, listSort: { people: "name", projects: "sum" }, tab: "month", year: 0, month: 0, fLead: "", fProject: "", fPerson: "", fDir: "", dirEdit: false, person: "", project: "", q: "", open: {}, noteOpen: {}, mxOn: false, mxAdd: {}, budPer: {}, budOpen: {}, budLine: "", budTr: {}, mail: null };
+  var S = { sort: {}, listSort: { people: "name", projects: "sum" }, tab: "month", year: 0, month: 0, fLead: "", fProject: "", fPerson: "", fDir: "", dirEdit: false, person: "", project: "", q: "", open: {}, noteOpen: {}, mxOn: false, mxAdd: {}, budPer: {}, budOpen: {}, budLine: "", budTr: {}, mail: null, dirAdd: "" };
   var dirty = {}, mx = {};          // dirty: id рядка → {mode: "hours"|"sum", hours, sum, rate}; mx: «рік|місяць|людина|проєкт» → сума з картки
   var busy = false;
 
@@ -161,7 +163,7 @@
       var b = $("error"); b.hidden = false; b.textContent = "Не вдалося завантажити дані. Натисніть «Оновити».";
     });
   }
-  function roleName(r) { return { admin: "адмін", finance: "фінанси", board: "член правління", pm: "керівник проєкту", viewer: "перегляд" }[r] || r; }
+  function roleName(r) { return { admin: "адмін", finance: "фінанси", board: "член правління", pm: "керівник проєкту", dir: "керівник напряму", viewer: "перегляд" }[r] || r; }
 
   // ── Права ─────────────────────────────────────────────
   function canAll() { return D.me.role === "admin" || D.me.role === "finance"; }
@@ -193,12 +195,14 @@
   function moneyPlus(n) { return (Math.round(n || 0) > 0 ? "+" : "") + money(n); }
   function amt(r) { return r[R.show] !== undefined ? moneyPlus(r[R.show]) : money(r[R.sum]); }
   function rowOutLabel(r) { return r[R.show] < 0 ? "сплачено з рахунку ЦППР" : outLabel(r[R.project]); }
+  // Керівник напряму (1.22.0): сервер дає йому лише людей його напряму; місяць підтверджує керівник проєкту
+  function isDir() { return D.me.role === "dir"; }
   function isLead() { return D.me.role === "board" || D.me.role === "pm"; }
-  function canEditProject(code) { if (isOut(code)) return false; return canAll() || (D.me.role === "board" && (isMine(code) || isSide(code))) || (D.me.role === "pm" && isMine(code)); }
-  function canEditRow(r) { if (isOut(r[R.project])) return false; return canAll() || (canEditProject(r[R.project]) && r[R.status] !== ST.paid); }
+  function canEditProject(code) { if (isOut(code)) return false; return canAll() || (D.me.role === "board" && (isMine(code) || isSide(code))) || (D.me.role === "pm" && isMine(code)) || (isDir() && !isSide(code)); }
+  function canEditRow(r) { if (isOut(r[R.project]) || (isDir() && isPastM(r[R.year], r[R.month]))) return false; return canAll() || (canEditProject(r[R.project]) && r[R.status] !== ST.paid); }
   // Зарплату штатних (ЗП) підтверджує виконавчий директор (адмін) або фінанси — не члени правління й не керівники проєктів
   function isSalary(r) { return r[R.kind] === "ЗП"; }
-  function canConfirmRow(r) { return canEditRow(r) && (canAll() || !isSalary(r)); }
+  function canConfirmRow(r) { return !isDir() && canEditRow(r) && (canAll() || !isSalary(r)); }
   // коментар — і до оплаченого: члени правління — до будь-якого рядка, керівник проєкту — у своїх
   function canNote(r) { if (isOut(r[R.project]) || (D.me.notesAll === false && isPastM(r[R.year], r[R.month]))) return false; return canAll() || D.me.role === "board" || canEditProject(r[R.project]); }
 
@@ -754,7 +758,7 @@
     if (p.bonus) return "Частина заробленого, яку колеги перерахували людині за допомогу в проєкті. Не через ЦППР, у суми проєктів не входить.";
     if (p.prior) return "Виплати ЦППР за роботу в інших місяцях. Входять у суму людини, у суми проєктів — ні.";
     if (p.side) return "Зароблене не через ЦППР. Входить у суму людини, у суми проєктів — ні.";
-    return "Скільки за цей рік виплачено й заплановано людям у проєкті. Гонорар = години × ставка, зарплата — «на руки», без податків." + (code === "ЦППР" && seesOutRows() ? " Витрати ЦППР з податками — у «Році», «Внески й витрати ЦППР»." : "") + " «Ставка» — остання ставка людини в проєкті, грн за годину. Офіс та Інтернет — витрати, не люди; інших витрат проєкту тут немає.";
+    return (isDir() ? "Лише люди Вашої команди. " : "") + "Скільки за цей рік виплачено й заплановано людям у проєкті. Гонорар = години × ставка, зарплата — «на руки», без податків." + (code === "ЦППР" && seesOutRows() ? " Витрати ЦППР з податками — у «Році», «Внески й витрати ЦППР»." : "") + " «Ставка» — остання ставка людини в проєкті, грн за годину. Офіс та Інтернет — витрати, не люди; інших витрат проєкту тут немає.";
   }
   function yearSeg() {
     return '<div class="seg">' + years().map(function (y) {
@@ -822,7 +826,8 @@
     var codes = {};
     shown.forEach(function (r) { codes[r[R.project]] = 1; });
     // порожні блоки — лише там, де людина може щось внести, і якщо не шукають конкретну людину
-    if (!S.fPerson && !(hasDirs() && S.fDir)) D.projects.forEach(function (p) { if (p.active && canEditProject(p.code) && passProject(p.code)) codes[p.code] = 1; });
+    if (isDir()) { if (S.dirAdd && !isPastM(y, m)) codes[S.dirAdd] = 1; } // керівник напряму: порожній блок — лише той проєкт, який вибрано внизу
+    else if (!S.fPerson && !(hasDirs() && S.fDir)) D.projects.forEach(function (p) { if (p.active && canEditProject(p.code) && passProject(p.code)) codes[p.code] = 1; });
     var list = Object.keys(codes).sort(function (a, b) {
       return (isSide(a) - isSide(b)) || (isMine(b) - isMine(a)) || (project(b).active - project(a).active) || uk(a, b);
     });
@@ -833,15 +838,22 @@
     if (isLead() && mine().length) {
       h += '<div class="hint">Впишіть години або гроші — друге порахується само за ставкою. Потім натисніть «Підтвердити години».</div>';
     }
-    if (!list.length) return h + '<div class="empty">За цей місяць записів немає.</div>';
-    h += about("Кожен блок — проєкт: хто працює, скільки годин і яка сума за місяць. Гонорар = години × ставка. Число в заголовку блоку — разом за всіма його людьми.");
+    if (isDir()) {
+      var team = (D.me.dirs || []).join(", ");
+      h += '<div class="hint">' + (!team ? "Вашого прізвища немає в колонці «Керівник» аркуша «Напрями» — напишіть Миколі Степанову." : isPastM(y, m) ? "Минулий місяць — лише перегляд." :
+        "Ваша команда: " + esc(team) + ". Змінюйте години або гроші — друге порахується само за ставкою. Місяць підтверджує керівник проєкту: після Вашої зміни він підтвердить ще раз.") + '</div>';
+    }
+    var addTo = isDir() && !isPastM(y, m) && (D.me.dirs || []).length ? '<div class="bar"><select class="pick" id="dirAdd" aria-label="Додати людину в інший проєкт"><option value="">+ додати людину в інший проєкт…</option>' +
+      D.projects.filter(function (p) { return p.active && canEditProject(p.code) && (!codes[p.code] || p.code === S.dirAdd); }).map(function (p) { return p.code; }).sort(uk).map(function (c) { return '<option' + (c === S.dirAdd ? " selected" : "") + '>' + esc(c) + '</option>'; }).join("") + '</select></div>' : "";
+    if (!list.length) return h + '<div class="empty">За цей місяць записів немає.</div>' + addTo;
+    h += about("Кожен блок — проєкт: хто працює, скільки годин і яка сума за місяць. Гонорар = години × ставка. Число в заголовку блоку — разом за всіма його людьми." + (isDir() ? " Тут — лише люди Вашої команди." : ""));
     h += loadOverBlock(y, m);
     var hasNet = shown.some(function (r) { return r[R.kind] === "ЗП"; });
 
     list.forEach(function (code) {
       var p = project(code), rows = shown.filter(function (r) { return r[R.project] === code; })
         .sort(function (a, b) { return uk(a[R.person], b[R.person]); });
-      var edit = canEditProject(code);
+      var edit = canEditProject(code) && !(isDir() && (isPastM(y, m) || !p.active));
       h += '<div class="block" data-project="' + esc(code) + '"><h2>' + esc(code) +
         (isMine(code) ? ' <span class="mine">мій</span>' : "") + sideTag(code) +
         (hasBud(code) ? budTag(code) : lineUse(code).over.length ? ' <button class="overtag" type="button" data-act="project" data-v="' + esc(code) + '">перевищення бюджету: ' + lineUse(code).over.length + '</button>' : "") +
@@ -858,7 +870,7 @@
       if (hasBud(code)) h += '<div class="budlivewrap">' + budLive(code) + '</div>';
       var nPlan = p.side ? 0 : rows.filter(function (r) { return r[R.status] === ST.plan && canConfirmRow(r); }).length;
       var nOk = p.side ? 0 : rows.filter(function (r) { return r[R.status] === ST.ok; }).length;
-      var nSal = p.side || canAll() ? 0 : rows.filter(function (r) { return r[R.status] === ST.plan && isSalary(r); }).length;
+      var nSal = p.side || isDir() || canAll() ? 0 : rows.filter(function (r) { return r[R.status] === ST.plan && isSalary(r); }).length;
       if ((edit && nPlan) || (canAll() && nOk) || (edit && nSal)) {
         h += '<div class="foot">';
         if (edit && nPlan) h += '<button class="btn primary" type="button" data-act="confirm" data-v="' + esc(code) + '">' + (p.bonus ? "Підтвердити доплати" : "Підтвердити години") + ' (' + nPlan + ')</button>';
@@ -869,7 +881,7 @@
       h += '</div>';
     });
     if (hasNet) h += '<p class="legend">' + NET_NOTE + '</p>';
-    return h;
+    return h + addTo;
   }
 
   // Що показати в полях рядка з урахуванням незбережених змін
@@ -1127,8 +1139,8 @@
     });
     return out;
   }
-  function canEditCell(person, project, r) { return r ? (r[R.id] < 0 ? canEditProject(project) : canEditRow(r)) : canEditProject(project); }
-  function canMxAny() { return D.me.role !== "viewer" && (canAll() || mine().length > 0 || D.me.role === "board"); }
+  function canEditCell(person, project, r, m) { if (isDir() && isPastM(S.year, m)) return false; return r ? (r[R.id] < 0 ? canEditProject(project) : canEditRow(r)) : canEditProject(project); }
+  function canMxAny() { return D.me.role !== "viewer" && (canAll() || isDir() || mine().length > 0 || D.me.role === "board"); }
   function mxHoursText(sumV, rate) {
     if (!rate || !(sumV > 0)) return { t: "", frac: false };
     var h = round2(sumV / rate);
@@ -1137,8 +1149,8 @@
   // Клітинка для правки: сума + години під нею (неціле число годин — помаранчевим)
   function mxCell(person, project, m, r) {
     var k = mxKey(S.year, m, person, project);
-    if (!canEditCell(person, project, r)) {
-      return '<td class="ro' + (r && r[R.status] === ST.paid ? " paid" : "") + '" title="' + (r && r[R.status] === ST.paid ? "Оплачено — змінює Інеса" : "Не ваш проєкт") + '">' + (r && shown(r) ? amt(r) : "–") + '</td>';
+    if (!canEditCell(person, project, r, m)) {
+      return '<td class="ro' + (r && r[R.status] === ST.paid ? " paid" : "") + '" title="' + (r && r[R.status] === ST.paid ? "Оплачено — змінює Інеса" : isDir() ? "Минулий місяць" : "Не ваш проєкт") + '">' + (r && shown(r) ? amt(r) : "–") + '</td>';
     }
     var real = mxRow({ year: S.year, month: m, person: person, project: project });
     var orig = real ? sumStr(real[R.sum]) : "";
@@ -1151,7 +1163,7 @@
   function mxBar(kind, have) {
     if (!canMxAny()) return "";
     return '<div class="mxbar">' + (S.mxOn
-      ? '<span>Правка сум: впишіть гривні — години рахуються за ставкою. ' + (canAll() ? "Можна й минулі, й оплачені місяці." : "Оплачене змінює Інеса.") + '</span>' + mxAddRow(kind, have || {}) + '<button class="btn primary" type="button" data-act="mxoff">✓ Готово</button>'
+      ? '<span>Правка сум: впишіть гривні — години рахуються за ставкою. ' + (canAll() ? "Можна й минулі, й оплачені місяці." : isDir() ? "Поточний і наступні місяці, поки не оплачено." : "Оплачене змінює Інеса.") + '</span>' + mxAddRow(kind, have || {}) + '<button class="btn primary" type="button" data-act="mxoff">✓ Готово</button>'
       : '<button class="btn edit" type="button" data-act="mxon">✎ Редагувати суми</button>') + '</div>';
   }
   function mxAddRow(kind, have) {
@@ -1457,7 +1469,7 @@
   }
   function mailShow() {
     var M = S.mail, q = mailReq();
-    if (!q.projects.length) { toast("Виберіть хоча б один проєкт", true); return; }
+    if (!q.projects.length && !(mailLead().dirs || []).length) { toast("Виберіть хоча б один проєкт", true); return; }
     if (q.people && !q.people.length) { toast("Виберіть хоча б одного експерта", true); return; }
     run(api("mailPreview", q)).then(function (res) {
       if (res) {
@@ -1491,18 +1503,18 @@
     if (!M.list) { if (!M.asked) setTimeout(mailLoad, 0); return '<div class="empty">Завантажую список керівників…</div>'; }
     var l = mailLead();
     var h = '<div class="block"><h2>Розсилка керівникам проєктів <small>бачите лише Ви</small></h2>' +
-      about("Лист керівникові про його проєкти: розпис годин і гонорарів експертів, бюджет, транші. Спершу перегляд, потім надсилання; сам по собі нічого не йде. Копія — Вам.") +
+      about("Лист керівникові про його проєкти: розпис годин і гонорарів експертів, бюджет, транші. Керівникові напряму — розпис його команди, без бюджетів. Спершу перегляд, потім надсилання; сам по собі нічого не йде. Копія — Вам.") +
       '<div class="mailset">' + mailMonthSel("mailFrom", "з", M.from) + mailMonthSel("mailTo", "по", M.to) +
       '<label><input type="checkbox" id="mailTrial"' + (M.trial ? " checked" : "") + '> позначка «пробна розсилка»</label></div>' +
       '<ul class="maillist">' + M.list.leads.map(function (x) {
-        return '<li><button type="button" class="mailto" data-act="maillead" data-v="' + esc(x.email) + '" aria-pressed="' + (x.email === M.lead) + '"><b>' + esc(x.name) + '</b> <small>' + esc(x.email) + '</small><span>' + esc(x.projects.join(", ")) + '</span>' +
+        return '<li><button type="button" class="mailto" data-act="maillead" data-v="' + esc(x.email) + '" aria-pressed="' + (x.email === M.lead) + '"><b>' + esc(x.name) + '</b> <small>' + esc(x.email) + '</small><span>' + esc(x.dirs ? "команда: " + x.dirs.join(", ") : x.projects.join(", ")) + '</span>' +
           (M.sent[x.email] ? '<em>надіслано</em>' : "") + '</button></li>';
       }).join("") + '</ul>' +
       (M.list.noAccess.length ? '<p class="warnline">Керівники, яких немає в аркуші «Доступ», — листа не отримають: ' + M.list.noAccess.map(function (x) { return esc(x.lead + " (" + x.projects.join(", ") + ")"); }).join("; ") + '.</p>' : "") +
       (M.list.quota !== null && M.list.quota !== undefined ? '<p class="legend" style="padding:8px 12px 0">Сьогодні Google дозволяє надіслати ще листів (адресатів): ' + M.list.quota + '.</p>' : "") + '</div>';
     if (!l) return h;
-    h += '<div class="block mailbox"><h2>' + esc(l.name) + ' <small>' + esc(l.email) + '</small></h2><div class="mailopt"><b>Проєкти</b>' + mailChecks("p", l.projects, M.offP) +
-      (M.names.length ? '<b>Експерти</b>' + mailChecks("n", M.names, M.offN) : "") +
+    h += '<div class="block mailbox"><h2>' + esc(l.name) + ' <small>' + esc(l.email) + '</small></h2><div class="mailopt">' + (l.dirs ? "" : '<b>Проєкти</b>' + mailChecks("p", l.projects, M.offP)) +
+      (M.names.length ? '<b>' + (l.dirs ? "Люди" : "Експерти") + '</b>' + mailChecks("n", M.names, M.offN) : "") +
       (M.prev ? "" : '<button class="btn primary" type="button" data-act="mailshow">Показати лист</button>') + '</div>';
     if (M.prev) {
       var r = M.prev.res;
@@ -1793,6 +1805,7 @@
       if (t.value) { S.mxAdd[kk] = (S.mxAdd[kk] || []).concat(t.value); render(); }
       return;
     }
+    if (t.id === "dirAdd") { if (!leaveOk()) { render(); return; } dirty = {}; S.dirAdd = t.value; render(); var ab = S.dirAdd && document.querySelector('.block[data-project="' + S.dirAdd.replace(/["\\]/g, "\\$&") + '"]'); if (ab && ab.scrollIntoView) ab.scrollIntoView({ block: "center" }); return; }
     if (t.id === "fDir") { if (S.tab !== "people" && !leaveOk()) { render(); return; } if (S.tab !== "people") { dirty = {}; mx = {}; } S.fDir = t.value; render(); return; }
     if (t.id === "fLead" || t.id === "fProject" || t.id === "fPerson") {
       if (!leaveOk()) { render(); return; }
