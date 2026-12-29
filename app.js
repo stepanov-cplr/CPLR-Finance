@@ -1,4 +1,6 @@
 /* Фінсистема ЦППР — сторінка. Даних і адрес команди тут немає: усе приходить із сервера після входу.
+   Версія 1.24.0 — 29.12.2026 (сервер не змінювався): плитки з підсумками («План», «Оплачено», «Внески в ЦППР»…) — кнопки: клік показує, з яких рядків
+     складається сума («Місяць» — людина й проєкт, звідти — до рядка нижче; «Рік» і картки — за 12 місяців), ще один клік згортає.
    Версія 1.23.0 — 29.12.2026: «Внески й витрати ЦППР» — податки на зарплату окремим рядком (рядок «Податки ЦППР» у «Виплатах»), зарплата — «на руки»;
      новий рядок «Сайт, хостинг, інше» — решта витрат ЦППР (вид «витрати» в аркуші «Люди», крім офісу та інтернету). Рядок «Зарплата ЦППР» тепер —
      лише «на руки» тих штатних, хто не має свого рядка. Рік без рядка «Податки ЦППР» показується, як раніше.
@@ -76,7 +78,7 @@
   var R = { id: 0, year: 1, month: 2, person: 3, project: 4, rate: 5, hours: 6, sum: 7, status: 8, paid: 9, kind: 10, note: 11, line: 12, noteBy: 13, noteAt: 14, show: 15 };
 
   var D = null;            // дані з сервера — лише в пам'яті сторінки
-  var S = { sort: {}, listSort: { people: "name", projects: "sum" }, tab: "month", year: 0, month: 0, fLead: "", fProject: "", fPerson: "", fDir: "", dirEdit: false, person: "", project: "", q: "", open: {}, noteOpen: {}, mxOn: false, mxAdd: {}, budPer: {}, budOpen: {}, budLine: "", budTr: {}, mail: null, dirAdd: "" };
+  var S = { sort: {}, listSort: { people: "name", projects: "sum" }, tab: "month", year: 0, month: 0, fLead: "", fProject: "", fPerson: "", fDir: "", dirEdit: false, person: "", project: "", q: "", open: {}, noteOpen: {}, mxOn: false, mxAdd: {}, budPer: {}, budOpen: {}, budLine: "", budTr: {}, mail: null, dirAdd: "", tile: "" };
   var dirty = {}, mx = {};          // dirty: id рядка → {mode: "hours"|"sum", hours, sum, rate}; mx: «рік|місяць|людина|проєкт» → сума з картки
   var busy = false;
 
@@ -217,9 +219,13 @@
   function rowsOf(f) { return D.rows.filter(f); }
   function sum(rows) { return rows.reduce(function (a, r) { return a + (r[R.sum] || 0); }, 0); }
   // Виплати ЦППР за статусами; заробіток на стороні й виплати з інших періодів — окремо
+  function bucketOf(r) {
+    var ot = project(r[R.project]).out;
+    return ot === "передано" ? "given" : ot === "витрати" ? "spent" : ot ? "contrib" : isBonus(r[R.project]) ? "bonus" : isPrior(r[R.project]) ? "prior" : isSide(r[R.project]) ? "side" : (ST_CLASS[r[R.status]] || "plan");
+  }
   function byStatus(rows) {
     var o = { plan: 0, ok: 0, paid: 0, side: 0, prior: 0, bonus: 0, given: 0, contrib: 0, spent: 0, cin: 0, cout: 0 };
-    rows.forEach(function (r) { var ot = project(r[R.project]).out; if (ot === "внесок") o[shown(r) > 0 ? "cin" : "cout"] += shown(r); o[ot === "передано" ? "given" : ot === "витрати" ? "spent" : ot ? "contrib" : isBonus(r[R.project]) ? "bonus" : isPrior(r[R.project]) ? "prior" : isSide(r[R.project]) ? "side" : (ST_CLASS[r[R.status]] || "plan")] += r[R.sum] || 0; });
+    rows.forEach(function (r) { var k = bucketOf(r); if (k === "contrib") o[shown(r) > 0 ? "cin" : "cout"] += shown(r); o[k] += r[R.sum] || 0; });
     return o;
   }
   function years() {
@@ -737,22 +743,79 @@
   }
 
   // ── Спільні шматки розмітки ───────────────────────────
+  // Плитки (1.24.0 — кнопки): клік розгортає під ними, з яких рядків складається сума; ще один клік — згортає.
   // withSide: у «Разом» входить і заробіток на стороні (картка людини)
-  function tiles(st, withSide) {
-    var cplr = st.plan + st.ok + st.paid + (st.prior || 0);
-    return '<div class="tiles">' +
-      '<div class="tile plan"><small>План</small><b>' + money(st.plan) + '</b></div>' +
-      '<div class="tile ok"><small>Підтверджено керівником</small><b>' + money(st.ok) + '</b></div>' +
-      '<div class="tile paid"><small>Оплачено</small><b>' + money(st.paid) + '</b></div>' +
-      (st.prior ? '<div class="tile prior"><small>З інших періодів</small><b>' + money(st.prior) + '</b></div>' : "") +
-      (st.side ? '<div class="tile side"><small>Зароблено на стороні</small><b>' + money(st.side) + '</b></div>' : "") +
-      (st.bonus ? '<div class="tile bonus"><small>Доплати від колег</small><b>' + money(st.bonus) + '</b></div>' : "") +
-      (st.given ? '<div class="tile out"><small>Передано колегам</small><b>' + money(st.given) + '</b></div>' : "") +
-      (st.cin ? '<div class="tile cin" title="' + esc(CONTRIB_NOTE) + '"><small>Внески в ЦППР</small><b>' + moneyPlus(st.cin) + '</b></div>' : "") +
-      (st.cout ? '<div class="tile cpay" title="' + esc(CONTRIB_NOTE) + '"><small>З рахунку ЦППР</small><b>' + money(st.cout) + '</b></div>' : "") +
-      (st.spent ? '<div class="tile out"><small>Витрати на ЦППР</small><b>' + money(st.spent) + '</b></div>' : "") +
-      '<div class="tile total"><small>' + (withSide && (st.given || st.contrib || st.spent) ? "Отримано фактично, грн" : withSide && (st.side || st.bonus) ? "Разом зі стороннім і доплатами, грн" : "Разом через ЦППР, грн") + '</small><b>' +
-      money(cplr + (withSide ? st.side + (st.bonus || 0) + (st.given || 0) + (st.contrib || 0) + (st.spent || 0) : 0)) + '</b></div></div>';
+  // by: "month" — рядки місяця; "person" / "project" — таблиця за 12 місяців, згрупована за людьми чи проєктами
+  var TILE_NOTE = {
+    plan: "Ще не підтверджено.",
+    ok: "Години підтверджено, оплати ще не було.",
+    paid: "Гроші перераховано.",
+    prior: "Виплати ЦППР за роботу в інших місяцях.",
+    side: "Зароблене не через ЦППР.",
+    bonus: "Скільки людина отримала від колег за допомогу в їхніх проєктах. Для ЦППР це не нова виплата.",
+    given: "Частина заробленого, яку людина перерахувала колегам. Віднімається від її суми.",
+    cin: "Внески людей на рахунок ЦППР. Віднімаються від суми людини.",
+    cout: "Сплачено з рахунку ЦППР за людину: зарплата разом із податками, гонорар чи доплата. Суми людини не змінює.",
+    spent: "Гроші з гонорару, які людина витратила на потреби ЦППР чи проєкту. Віднімаються від її суми."
+  };
+  function tileKey(k) { return [S.tab, S.person, S.project, k].join("|"); }
+  function tiles(rows, withSide, by) {
+    var st = byStatus(rows), extra = withSide ? st.side + st.bonus + st.given + st.contrib + st.spent : 0;
+    var totLabel = withSide && (st.given || st.contrib || st.spent) ? "Отримано фактично, грн" : withSide && (st.side || st.bonus) ? "Разом зі стороннім і доплатами, грн" : "Разом через ЦППР, грн";
+    var list = [
+      ["plan", "plan", "План", money(st.plan), true],
+      ["ok", "ok", "Підтверджено керівником", money(st.ok), true],
+      ["paid", "paid", "Оплачено", money(st.paid), true],
+      ["prior", "prior", "З інших періодів", money(st.prior), st.prior],
+      ["side", "side", "Зароблено на стороні", money(st.side), st.side],
+      ["bonus", "bonus", "Доплати від колег", money(st.bonus), st.bonus],
+      ["given", "out", "Передано колегам", money(st.given), st.given],
+      ["cin", "cin", "Внески в ЦППР", moneyPlus(st.cin), st.cin],
+      ["cout", "cpay", "З рахунку ЦППР", money(st.cout), st.cout],
+      ["spent", "out", "Витрати на ЦППР", money(st.spent), st.spent],
+      ["total", "total", totLabel, money(st.plan + st.ok + st.paid + st.prior + extra), true]
+    ].filter(function (t) { return t[4]; });
+    var open = list.filter(function (t) { return S.tile === tileKey(t[0]); })[0];
+    return '<div class="tiles">' + list.map(function (t) {
+      return '<button type="button" class="tile ' + t[1] + '" data-act="tile" data-v="' + t[0] + '" aria-expanded="' + (t === open) + '"' + (t[0] === "cin" || t[0] === "cout" ? ' title="' + esc(CONTRIB_NOTE) + '"' : "") + '><small>' + t[2] + '</small><b>' + t[3] + '</b></button>';
+    }).join("") + '</div>' + (open ? tileBox(open, rows, st, withSide, by) : "");
+  }
+  function tileBox(t, rows, st, withSide, by) {
+    var k = t[0], tot = k === "total", contrib = k === "cin" || k === "cout";
+    var val = function (r) { return contrib ? shown(r) : (r[R.sum] || 0); };
+    var rs = rows.filter(function (r) {
+      var b = bucketOf(r);
+      if (!val(r)) return false;
+      if (tot) return withSide || b === "plan" || b === "ok" || b === "paid" || b === "prior";
+      return contrib ? b === "contrib" && (shown(r) > 0) === (k === "cin") : b === k;
+    });
+    var note = TILE_NOTE[k];
+    if (tot) {
+      // «внески» у сумі людини — лише плюси «Внеску», зі знаком мінус (st.contrib)
+      note = "Складається з: " + [["план", st.plan], ["підтверджено", st.ok], ["оплачено", st.paid], ["з інших періодів", st.prior]].concat(withSide ? [["на стороні", st.side], ["доплати від колег", st.bonus], ["передано колегам", st.given], ["внески в ЦППР", st.contrib], ["витрати на ЦППР", st.spent]] : [])
+        .filter(function (x) { return Math.round(x[1]); }).map(function (x) { return x[0] + " " + money(x[1]); }).join("; ") + ".";
+      if (!rs.length) note = "";
+    }
+    var h = '<div class="tilebox ' + t[1] + '"><div class="tbhead"><b>' + t[2] + '</b><span>' + t[3] + '</span><button class="linkbtn" type="button" data-act="tile" data-v="' + k + '">згорнути</button></div>';
+    if (!rs.length) return h + '<div class="empty small">Таких записів немає.</div></div>';
+    if (by !== "month") {
+      var col = by === "project" ? R.project : R.person, names = {};
+      rs.forEach(function (r) { names[r[col]] = 1; });
+      return h + about(note + " Натисніть на назву — відкриється картка.") +
+        matrix(Object.keys(names).sort(uk), function (n) { return rs.filter(function (r) { return r[col] === n; }); }, by === "project" ? "Проєкт" : "Людина", by, by === "project" ? sideTag : null, { net: !contrib, shown: contrib }) + '</div>';
+    }
+    var hh = rs.some(function (r) { return r[R.hours]; }), one = rs.every(function (r) { return r[R.project] === rs[0][R.project]; }) && (contrib || k === "bonus" || k === "given" || k === "spent" || k === "prior");
+    rs.sort(function (a, b) { return uk(a[R.person], b[R.person]) || uk(a[R.project], b[R.project]); });
+    var last = tot ? "Стан" : k === "paid" ? "Дата" : "";
+    h += about(note + " Натисніть на прізвище — відкриється картка, на " + (one ? "суму" : "проєкт") + " — перейдете до рядка нижче.");
+    h += '<div class="tw"><table class="t tilet"><thead><tr><th>Людина</th>' + (one ? "" : '<th class="l">Проєкт</th>') + (hh ? '<th>Години</th>' : "") + '<th>Сума</th>' + (last ? '<th>' + last + '</th>' : "") + '</tr></thead><tbody>' + rs.map(function (r) {
+      function go(x) { return '<button class="plink go" type="button" data-act="tilego" data-v="' + r[R.id] + '">' + x + '</button>'; }
+      var s = contrib ? moneyPlus(shown(r)) : money(r[R.sum]);
+      return '<tr><td><button class="plink" type="button" data-act="person" data-v="' + esc(r[R.person]) + '">' + esc(r[R.person]) + '</button></td>' +
+        (one ? "" : '<td class="l">' + go(esc(r[R.project])) + '</td>') + (hh ? '<td>' + (hrs(r[R.hours]) || "–") + '</td>' : "") + '<td>' + (one ? go(s) : s) + '</td>' +
+        (tot ? '<td>' + (isSide(r[R.project]) ? "–" : esc(r[R.status])) + '</td>' : last ? '<td>' + (r[R.paid] ? esc(r[R.paid].slice(8, 10) + "." + r[R.paid].slice(5, 7)) : "–") + '</td>' : "") + '</tr>';
+    }).join("") + '<tr class="total"><td>Разом</td>' + (one ? "" : '<td></td>') + (hh ? '<td>' + hrs(rs.reduce(function (a, r) { return a + (r[R.hours] || 0); }, 0)) + '</td>' : "") + '<td>' + t[3] + '</td>' + (last ? '<td></td>' : "") + '</tr></tbody></table></div>';
+    return h + '</div>';
   }
   // Пояснення таблиці (1.16.0): що це і з чого складаються цифри
   function about(t) { return '<p class="legend about">' + esc(t) + '</p>'; }
@@ -841,7 +904,7 @@
 
     var h = '<div class="bar"><div class="stepper"><button type="button" data-act="prev" aria-label="Попередній місяць">‹</button><b>' +
       MONTHS[m - 1] + " " + y + '</b><button type="button" data-act="next" aria-label="Наступний місяць">›</button></div></div>' +
-      filterBar(all) + tiles(byStatus(shown));
+      filterBar(all) + tiles(shown, false, "month");
     if (isLead() && mine().length) {
       h += '<div class="hint">Впишіть години або гроші — друге порахується само за ставкою. Потім натисніть «Підтвердити години».</div>';
     }
@@ -997,7 +1060,7 @@
       if (isExpense(S.person)) {
         var ecodes = {}; pr.forEach(function (r) { ecodes[r[R.project]] = 1; }); extra.forEach(function (c) { ecodes[c] = 1; });
         return '<div class="bar"><button class="btn" type="button" data-act="back">‹ Усі люди</button>' + yearSeg() + '</div>' +
-          '<div class="block"><h2>' + esc(S.person) + ' <small>витрати · ' + S.year + ' рік, грн</small></h2>' + dirCard(S.person) + tilesWrap(byStatus(pr)) + mxBar("person", ecodes) +
+          '<div class="block"><h2>' + esc(S.person) + ' <small>витрати · ' + S.year + ' рік, грн</small></h2>' + dirCard(S.person) + tilesWrap(pr, false, "project") + mxBar("person", ecodes) +
           about("Витрати ЦППР за проєктами, з яких вони оплачуються, і місяцями. Це не виплати людям, тому ставки й годин немає.") +
           matrix(Object.keys(ecodes).sort(uk), function (c) { return pr.filter(function (r) { return r[R.project] === c; }); }, "Проєкт", "project", null, { edit: { person: S.person } }) + '</div>' + notesBlock(pr, "person");
       }
@@ -1007,7 +1070,7 @@
       return '<div class="bar"><button class="btn" type="button" data-act="back">‹ Усі люди</button>' + yearSeg() + '</div>' +
         '<div class="block"><h2>' + esc(S.person) + ' <small>' + S.year + ' рік, грн</small>' +
         (mmText(pi) ? '<span class="mm">' + mmText(pi) + '</span>' : "") + '</h2>' + dirCard(S.person) +
-        tilesWrap(byStatus(pr), true) + mxBar("person", codes) +
+        tilesWrap(pr, true, "project") + mxBar("person", codes) +
         about("Усі суми людини за рік: проєкти ЦППР, а нижче — інші періоди, заробіток на стороні, доплати" + (seesOutRows() ? ", передане колегам, внески й витрати" : "") + ", якщо вони є. Гонорар = години × ставка, зарплата — «на руки», без податків. Рядок «Разом» — " + (seesOutRows() ? "отримано фактично: усе отримане мінус передане колегам, внески й витрати на ЦППР." : "усе разом, зі стороннім і доплатами.")) +
         matrix(Object.keys(codes).sort(function (a, b) { return (isSide(a) - isSide(b)) || uk(a, b); }),
           function (c) { return pr.filter(function (r) { return r[R.project] === c; }); }, "Проєкт", "project", sideTag,
@@ -1192,7 +1255,7 @@
       return '<button type="button" data-act="lsort" data-l="' + list + '" data-v="' + o[0] + '" aria-pressed="' + (S.listSort[list] === o[0]) + '">' + o[1] + '</button>';
     }).join("") + '</div>';
   }
-  function tilesWrap(st, withSide) { return '<div style="padding:10px 12px 0">' + tiles(st, withSide) + '</div>'; }
+  function tilesWrap(rows, withSide, by) { return '<div style="padding:10px 12px 0">' + tiles(rows, withSide, by) + '</div>'; }
 
   // ── Вкладка «Проєкти» ─────────────────────────────────
   function viewProjects() {
@@ -1204,7 +1267,7 @@
       if (S.mxOn) (S.mxAdd["project|" + code] || []).forEach(function (n) { names[n] = 1; });
       var h = '<div class="bar"><button class="btn" type="button" data-act="back">‹ Усі проєкти</button>' + yearSeg() + '</div>' +
         '<div class="block"><h2>' + esc(code) + sideTag(code) + (p.leads.length ? ' <small>керівник: ' + esc(p.leads.join(", ")) + '</small>' : "") +
-        ' <small>' + S.year + ' рік, грн</small></h2>' + tilesWrap(byStatus(pr), true) + (canEditProject(code) || canAll() ? mxBar("project", names) : "") + about(projAbout(code)) +
+        ' <small>' + S.year + ' рік, грн</small></h2>' + tilesWrap(pr, true, "person") + (canEditProject(code) || canAll() ? mxBar("project", names) : "") + about(projAbout(code)) +
         matrix(Object.keys(names).sort(uk), function (n) { return pr.filter(function (r) { return r[R.person] === n; }); }, "Людина", "person", null,
           { rate: function (n) { return isSide(code) || isExpense(n) ? null : rateIn(n, code); }, edit: { project: code }, shown: isContrib(code) }) + '</div>' +
         (hasBud(code) ? (S.mxOn ? budLive(code) : "") + budBlock(code, S.mxOn ? liveRows() : D.rows) : "") + notesBlock(pr, "project") + (hasBud(code) ? "" : linesTable(code));
@@ -1258,7 +1321,7 @@
     var projBlock = '<div class="block"><h2>За проєктами <small>' + S.year + ' рік, грн</small></h2>' +
       about("Ті самі суми, що в «За людьми», але згруповані за проєктами. Це лише виплати людям, а також офіс та інтернет; інших витрат проєктів тут немає. Зарплата — «на руки», без податків" + (seesOutRows() ? "; витрати ЦППР з податками — у «Внески й витрати ЦППР»." : ".")) +
       matrix(Object.keys(codes).sort(uk), function (c) { return own.filter(function (r) { return r[R.project] === c; }); }, "Проєкт", "project") + '</div>';
-    return '<div class="bar">' + yearSeg() + '</div>' + filterBar(allYear) + tiles(byStatus(yr)) +
+    return '<div class="bar">' + yearSeg() + '</div>' + filterBar(allYear) + tiles(yr, false, "person") +
       netBlock(allYear, yr, own) +
       (S.fPerson ? "" : '<div class="block"><h2>За людьми <small>' + S.year + ' рік, грн, через ЦППР</small></h2>' +
         about("Скільки людині нараховано в проєктах ЦППР за місяцями: оплачене, підтверджене й план разом. Гонорар = години × ставка, зарплата — «на руки», без податків. Не входять виплати за інші періоди, заробіток на стороні й доплати від колег." +
@@ -1427,10 +1490,13 @@
     Array.prototype.forEach.call(tbl.tHead.rows[0].cells, function (th, i) { th.setAttribute("data-dir", i === col ? (dir > 0 ? "asc" : "desc") : ""); });
   }
   function applySorts() {
-    Array.prototype.forEach.call($("view").querySelectorAll("table.t"), function (tbl, i) {
+    var i = 0;
+    Array.prototype.forEach.call($("view").querySelectorAll("table.t"), function (tbl) {
+      // таблиця плитки має свій ключ: розгорнута плитка не зсуває сортування решти таблиць
+      var key = tbl.closest(".tilebox") ? "tile|" + S.tile : tableKey(i++);
       if (!tbl.tHead || tbl.classList.contains("mxt")) return; // у правці рядки не переставляємо
-      tbl.setAttribute("data-key", tableKey(i));
-      var s = S.sort[tableKey(i)];
+      tbl.setAttribute("data-key", key);
+      var s = S.sort[key];
       if (s) sortTable(tbl, s.col, s.dir);
     });
   }
@@ -1687,6 +1753,13 @@
       });
     }
     else if (act === "year") { if (Object.keys(mx).length && !leaveOk()) return; mx = {}; S.mxAdd = {}; S.year = +b.getAttribute("data-y"); render(); }
+    else if (act === "tile") { var tk = tileKey(v); S.tile = S.tile === tk ? "" : tk; keepScroll(render); var tb = document.querySelector('.tile[data-v="' + v + '"]'); if (tb) tb.focus({ preventScroll: true });
+      // на телефоні перелік відкривається нижче екрана — підтягнути, щоб його було видно
+      var bx = document.querySelector(".tilebox"), bt = bx ? bx.getBoundingClientRect().top : 0; if (bt > window.innerHeight * 0.6) window.scrollBy(0, bt - window.innerHeight * 0.35); }
+    else if (act === "tilego") {
+      var gr = document.querySelector('.row[data-id="' + v + '"]');
+      if (gr) { gr.scrollIntoView({ block: "center" }); gr.classList.remove("flash"); void gr.offsetWidth; gr.classList.add("flash"); }
+    }
     else if (act === "lsort") { S.listSort[b.getAttribute("data-l")] = v; render(); }
     else if (act === "person" || act === "project" || act === "back") {
       if (Object.keys(mx).length && !leaveOk()) return;
