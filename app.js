@@ -1,4 +1,9 @@
 /* Фінсистема ЦППР — сторінка. Даних і адрес команди тут немає: усе приходить із сервера після входу.
+   Версія 1.21.0 — 29.12.2026 (потрібен сервер 1.21.0):
+     Залучення понад 100% у «Місяці»: спокійне попередження під людиною, зберегти можна завжди. Хто бачить усі проєкти — бачить відсоток;
+     керівник проєкту — лише позначку «понад 100%», після збереження (щоб з відсотка не вираховувалися чужі години). Адмінові — список «Понад 100%».
+     Розділ «Розсилка» (вкладку бачать лише адреси з MAIL_EMAILS сервера): лист керівникові проєкту — період, проєкти, експерти, перегляд, надсилання.
+     Кнопки «коментар» у минулих місяцях немає в тих, кому ці коментарі не відкрито (me.notesAll).
    Версія 1.19.1 — 26.12.2026: таблиці «рядки × 12 місяців» (у «Році», картці людини й картці проєкту) на широкому екрані
      вміщаються без гортання вбік: щільніші клітинки й трохи менший шрифт (клас m12 в index.html). Цифри не змінювалися.
    Версія 1.19.0 — 26.12.2026: мінус у «Внеску» — усе, що людині сплачено з рахунку ЦППР (зарплата, гонорар, доплата), — так і підписано. Зарплата штатних у мінусі — з податками.
@@ -66,7 +71,7 @@
   var R = { id: 0, year: 1, month: 2, person: 3, project: 4, rate: 5, hours: 6, sum: 7, status: 8, paid: 9, kind: 10, note: 11, line: 12, noteBy: 13, noteAt: 14, show: 15 };
 
   var D = null;            // дані з сервера — лише в пам'яті сторінки
-  var S = { sort: {}, listSort: { people: "name", projects: "sum" }, tab: "month", year: 0, month: 0, fLead: "", fProject: "", fPerson: "", fDir: "", dirEdit: false, person: "", project: "", q: "", open: {}, noteOpen: {}, mxOn: false, mxAdd: {}, budPer: {}, budOpen: {}, budLine: "", budTr: {} };
+  var S = { sort: {}, listSort: { people: "name", projects: "sum" }, tab: "month", year: 0, month: 0, fLead: "", fProject: "", fPerson: "", fDir: "", dirEdit: false, person: "", project: "", q: "", open: {}, noteOpen: {}, mxOn: false, mxAdd: {}, budPer: {}, budOpen: {}, budLine: "", budTr: {}, mail: null };
   var dirty = {}, mx = {};          // dirty: id рядка → {mode: "hours"|"sum", hours, sum, rate}; mx: «рік|місяць|людина|проєкт» → сума з картки
   var busy = false;
 
@@ -195,7 +200,7 @@
   function isSalary(r) { return r[R.kind] === "ЗП"; }
   function canConfirmRow(r) { return canEditRow(r) && (canAll() || !isSalary(r)); }
   // коментар — і до оплаченого: члени правління — до будь-якого рядка, керівник проєкту — у своїх
-  function canNote(r) { if (isOut(r[R.project])) return false; return canAll() || D.me.role === "board" || canEditProject(r[R.project]); }
+  function canNote(r) { if (isOut(r[R.project]) || (D.me.notesAll === false && isPastM(r[R.year], r[R.month]))) return false; return canAll() || D.me.role === "board" || canEditProject(r[R.project]); }
 
   // ── Допоміжне для даних ───────────────────────────────
   function rowsOf(f) { return D.rows.filter(f); }
@@ -219,6 +224,7 @@
     });
   }
   function isCur(y, m) { var t = String(D.today || "").split("-"); return +t[0] === y && +t[1] === m; }
+  function isPastM(y, m) { var t = String(D.today || "").split("-"); return y * 12 + m < +t[0] * 12 + +t[1]; }
   function rowById(id) { return D.rows.filter(function (r) { return r[R.id] === id; })[0]; }
 
   // ── Бюджетні статті ───────────────────────────────────
@@ -829,6 +835,7 @@
     }
     if (!list.length) return h + '<div class="empty">За цей місяць записів немає.</div>';
     h += about("Кожен блок — проєкт: хто працює, скільки годин і яка сума за місяць. Гонорар = години × ставка. Число в заголовку блоку — разом за всіма його людьми.");
+    h += loadOverBlock(y, m);
     var hasNet = shown.some(function (r) { return r[R.kind] === "ЗП"; });
 
     list.forEach(function (code) {
@@ -897,7 +904,7 @@
     } else {
       h += '<div class="hh">' + (hrs(r[R.hours]) || "–") + '</div><div class="amt">' + amt(r) + '</div>';
     }
-    h += noteHtml(r);
+    h += '<div class="ovnote">' + overNote(r) + '</div>' + noteHtml(r);
     if (canAll() && !isOut(r[R.project])) {
       h += '<div class="rowtools">';
       if (S.open[id]) {
@@ -989,8 +996,8 @@
             after: '<tr class="hours"><td>Годин</td><td></td>' + hoursPer.map(function (v) { return '<td class="' + (v ? "" : "z") + '">' + (v ? hrs(v) : "–") + '</td>'; }).join("") +
               '<td><b>' + hrs(hoursPer.reduce(function (a, b) { return a + b; }, 0)) + '</b></td></tr>' +
               '<tr class="hours"><td>Норма годин</td><td></td>' + hoursPer.map(function (v, i) { return '<td>' + norm(S.year, i + 1) + '</td>'; }).join("") + '<td>' + MSHORT.reduce(function (a, _, i) { return a + norm(S.year, i + 1); }, 0) + '</td></tr>' +
-              '<tr class="hours"><td>Залучення</td><td></td>' + loadPer.map(function (v, i) { return loadCell(v, "", S.year, i + 1); }).join("") + '<td></td></tr>' }) +
-        '<p class="legend" style="padding:6px 12px 0">Залучення — години в проєктах ЦППР ÷ норма годин місяця (робочі дні × 8); понад 100% — червоним. ' + (pr.some(function (r) { return r[R.kind] === "ЗП"; }) ? NET_NOTE : "") + '</p>' +
+              '<tr class="hours"><td>Залучення</td><td></td>' + loadPer.map(function (v, i) { return loadCell(v, "", S.year, i + 1, S.person); }).join("") + '<td></td></tr>' }) +
+        '<p class="legend" style="padding:6px 12px 0">Залучення — години в проєктах ЦППР ÷ норма годин місяця (робочі дні × 8); понад 100% — червоним.' + (D.me.role === "pm" ? " Тут — лише години у Ваших проєктах; червоним — також якщо понад 100% виходить разом з іншими проєктами." : "") + ' ' + (pr.some(function (r) { return r[R.kind] === "ЗП"; }) ? NET_NOTE : "") + '</p>' +
         (pr.some(function (r) { return r[R.show] !== undefined; }) ? '<p class="legend" style="padding:6px 12px 0">' + CONTRIB_NOTE + '</p>' : "") +
         (pi.min || pi.max ? '<p class="legend" style="padding:6px 12px 0"><span class="below">жовтим</span> — місяць нижче мінімального гонорару, <span class="above">червоним</span> — вище максимального. Ураховано заробіток на стороні, доплати від колег і виплати з інших періодів' + (seesOutRows() ? ", мінус передане колегам і внески — тобто отримано фактично" : "") + '.</p>' : "") +
 '</div>' + notesBlock(pr, "person");
@@ -1010,7 +1017,7 @@
         var p = personInfo(n), v = monthTotal(n, S.year, S.month), c = mmClass(p, v);
         var lp = isExpense(n) ? 0 : loadPct(monthHours(n, S.year, S.month), S.year, S.month);
         return '<button class="item person" type="button" data-act="person" data-v="' + esc(n) + '"><b>' + esc(n) + '</b><span class="' + c + '">' + (v ? money(v) : "–") + '</span>' +
-          (lp ? '<em class="' + (lp > 100 ? "over" : "") + '">' + lp + '%</em>' : "") + (isExpense(n) ? '<em>витрати</em>' : "") +
+          (lp ? '<em class="' + (lp > 100 || (lp && overFlag(n, S.year, S.month)) ? "over" : "") + '">' + lp + '%</em>' : "") + (isExpense(n) ? '<em>витрати</em>' : "") +
           (p.min || p.max ? '<small>' + (p.min ? money(p.min) : "–") + ' – ' + (p.max ? money(p.max) : "–") + '</small>' : "") +
           (hasDirs() && dirsOf(n).length ? '<span class="dirs">' + dirTags(n) + '</span>' : "") + '</button>';
       }).join("") + '</div>' + (hasDirs() && S.fDir ? '<p class="legend">У напрямі: ' + names.length + '. Сума за місяць — разом з усіма проєктами людини.</p>' : "") : '<div class="empty">Нікого не знайдено.</div>');
@@ -1045,9 +1052,48 @@
     return c * 8;
   }
   function loadPct(h, y, m) { return h ? Math.round(h / (m ? norm(y, m) : y) * 100) : 0; }
-  function loadCell(h, extra, y, m) {
-    var p = loadPct(h, y, m);
-    return '<td class="' + (!p ? "z" : p > 100 ? "over" : "") + (extra ? " " + extra : "") + '">' + (p ? p + "%" : "–") + '</td>';
+  function loadCell(h, extra, y, m, person) {
+    var p = loadPct(h, y, m), fl = !!(p && person && overFlag(person, y, m));
+    return '<td' + (fl ? ' title="Разом з іншими проєктами — понад 100%"' : "") + ' class="' + (!p ? "z" : p > 100 || fl ? "over" : "") + (extra ? " " + extra : "") + '">' + (p ? p + "%" : "–") + '</td>';
+  }
+  // ── Понад 100% (1.21.0): попередження, а не заборона. Поточний і майбутні місяці ──
+  // Керівник проєкту чужих рядків не має: сервер дає йому лише позначку [рік, місяць, людина] без відсотка
+  function overFlag(person, y, m) { return (D.over || []).some(function (o) { return o[0] === y && o[1] === m && o[2] === person; }); }
+  // Години людини за місяць з урахуванням незбережених змін у «Місяці»
+  function monthHoursLive(person, y, m) {
+    return D.rows.reduce(function (a, r) {
+      if (r[R.person] !== person || r[R.year] !== y || r[R.month] !== m || isSide(r[R.project])) return a;
+      var d = dirty[r[R.id]], h = d ? parseNum(live(r, d).hours) : r[R.hours];
+      return a + (h > 0 ? h : 0);
+    }, 0);
+  }
+  function overNote(r) {
+    var y = r[R.year], m = r[R.month], n = r[R.person];
+    if (isPastM(y, m) || isSide(r[R.project]) || isExpense(n)) return "";
+    var h = monthHoursLive(n, y, m), p = loadPct(h, y, m), pm = D.me.role === "pm";
+    if (!(p > 100) && !(pm && overFlag(n, y, m))) return "";
+    return '<b>' + (pm ? "Разом з іншими проєктами — понад 100% робочого часу." : "Разом за всіма проєктами — " + p + "% (" + hrs(h) + " із " + norm(y, m) + " год).") + '</b>' +
+      (canEditRow(r) ? " Нічого страшного: вписуйте, скільки потрібно, потім узгодимо й поправимо." : "");
+  }
+  function overRefresh() {
+    Array.prototype.forEach.call(document.querySelectorAll(".row .ovnote"), function (el) {
+      var r = rowById(+el.closest(".row").getAttribute("data-id")); if (r) el.innerHTML = overNote(r);
+    });
+  }
+  // Адмінові: хто за цей місяць має понад 100% і в яких проєктах — кого з керівників перепитати
+  function loadOverBlock(y, m) {
+    if (D.me.role !== "admin" || isPastM(y, m)) return "";
+    var names = {}; D.rows.forEach(function (r) { if (r[R.year] === y && r[R.month] === m && !isSide(r[R.project]) && !isExpense(r[R.person]) && (!S.fPerson || r[R.person] === S.fPerson)) names[r[R.person]] = 1; });
+    var list = Object.keys(names).map(function (n) { var h = monthHours(n, y, m); return { n: n, h: h, p: loadPct(h, y, m) }; }).filter(function (x) { return x.p > 100; })
+      .sort(function (a, b) { return b.p - a.p || uk(a.n, b.n); });
+    if (!list.length) return "";
+    return '<div class="block ovblock"><h2>Понад 100% <small>' + MONTHS[m - 1].toLowerCase() + " " + y + ' · людей: ' + list.length + ' · за всіма проєктами</small></h2>' +
+      about("У кого годин у проєктах ЦППР більше за норму місяця (" + norm(y, m) + " год) — перепитати керівників, де зменшити. Для кожного проєкту — години й керівник. Незбережені зміни не враховано.") +
+      '<ul class="ovlist">' + list.map(function (x) {
+        var rs = D.rows.filter(function (r) { return r[R.year] === y && r[R.month] === m && r[R.person] === x.n && !isSide(r[R.project]) && r[R.hours] > 0; }).sort(function (a, b) { return b[R.hours] - a[R.hours]; });
+        return '<li><button class="plink" type="button" data-act="person" data-v="' + esc(x.n) + '">' + esc(x.n) + '</button> <b class="ovp">' + x.p + '%</b> <small>' + hrs(x.h) + " год, зайвих " + hrs(round2(x.h - norm(y, m))) + '</small><div>' +
+          rs.map(function (r) { var l = project(r[R.project]).leads; return esc(r[R.project]) + " — " + hrs(r[R.hours]) + " год" + (l.length ? " (" + esc(l.join(", ")) + ")" : ""); }).join(" · ") + '</div></li>';
+      }).join("") + '</ul></div>';
   }
   function mmClass(p, v) {
     if (!v) return "";
@@ -1332,11 +1378,11 @@
       var mx = Math.max.apply(null, per.map(function (h, i) { return loadPct(h, S.year, i + 1); }));
       if (mx > 100) over++;
       return '<tr><td><button class="plink" type="button" data-act="person" data-v="' + esc(n) + '">' + esc(n) + '</button></td>' +
-        per.map(function (h, i) { return loadCell(h, isCur(S.year, i + 1) ? "cur" : "", S.year, i + 1); }).join("") + loadCell(per.reduce(function (a, b) { return a + b; }, 0), "", yearNorm) + '</tr>';
+        per.map(function (h, i) { return loadCell(h, isCur(S.year, i + 1) ? "cur" : "", S.year, i + 1, n); }).join("") + loadCell(per.reduce(function (a, b) { return a + b; }, 0), "", yearNorm) + '</tr>';
     }).join("");
     body += '<tr class="hours"><td>Норма годин</td>' + MSHORT.map(function (_, i) { return '<td>' + norm(S.year, i + 1) + '</td>'; }).join("") + '<td>' + yearNorm + '</td></tr>';
     return '<div class="block"><h2>Залучення людей <small>години в проєктах ЦППР ÷ норма годин місяця (робочі дні × 8)' + (over ? ' · понад 100% хоча б раз: ' + over : "") + '</small></h2>' +
-      about("Яку частину робочого часу місяця людина зайнята в проєктах ЦППР: 100% — повна зайнятість, понад 100% — червоним. Години гонорару = сума ÷ ставка, години штатних — із ЗП-розпису. Робота на стороні не враховується.") +
+      about("Яку частину робочого часу місяця людина зайнята в проєктах ЦППР: 100% — повна зайнятість, понад 100% — червоним. Години гонорару = сума ÷ ставка, години штатних — із ЗП-розпису. Робота на стороні не враховується." + (D.me.role === "pm" ? " Тут — лише години у Ваших проєктах; червоним — також якщо понад 100% виходить разом з іншими проєктами." : "")) +
       '<div class="tw"><table class="t m12"><thead><tr><th>Людина</th>' + MSHORT.map(function (m) { return '<th>' + m + '</th>'; }).join("") + '<th>За рік</th></tr></thead><tbody>' + body + '</tbody></table></div></div>';
   }
 
@@ -1383,13 +1429,92 @@
   function render() {
     if (!D) return;
     var tabs = document.querySelectorAll('nav.tabs button[role="tab"]');
-    Array.prototype.forEach.call(tabs, function (b) { b.setAttribute("aria-selected", String(b.getAttribute("data-tab") === S.tab)); });
+    if (S.tab === "mail" && !D.me.mail) S.tab = "month";
+    Array.prototype.forEach.call(tabs, function (b) { if (b.getAttribute("data-tab") === "mail") b.hidden = !D.me.mail; b.setAttribute("aria-selected", String(b.getAttribute("data-tab") === S.tab)); });
     useCache = {}; budCache = {};
     var v = $("view");
-    v.innerHTML = S.tab === "month" ? viewMonth() : S.tab === "people" ? viewPeople() : S.tab === "projects" ? viewProjects() : viewYear();
+    v.innerHTML = S.tab === "month" ? viewMonth() : S.tab === "people" ? viewPeople() : S.tab === "projects" ? viewProjects() : S.tab === "mail" ? viewMail() : viewYear();
     applySorts();
     saveBar();
   }
+  // ── Вкладка «Розсилка» (1.21.0): лист керівникові проєкту ──
+  // Надіслати можна лише той лист, який щойно показано: зміна періоду, проєкту чи експерта прибирає перегляд
+  function ymStr(y, m) { return y + "-" + (m < 10 ? "0" : "") + m; }
+  function mailInit() {
+    var t = String(D.today || "").split("-"), y = +t[0], m = +t[1];
+    S.mail = { list: null, asked: false, from: ymStr(y, m), to: m === 12 ? ymStr(y + 1, 1) : ymStr(y, m + 1), trial: true, lead: "", offP: {}, offN: {}, names: [], prev: null, sent: {} };
+  }
+  function mailLoad() {
+    S.mail.asked = true;
+    run(api("mailList")).then(function (res) { if (res) S.mail.list = res; else S.mail.asked = false; if (S.tab === "mail") render(); });
+  }
+  function mailLead() { return ((S.mail.list || {}).leads || []).filter(function (l) { return l.email === S.mail.lead; })[0] || null; }
+  function mailReq() {
+    var M = S.mail, l = mailLead(), q = { lead: M.lead, from: M.from, to: M.to, trial: M.trial };
+    q.projects = l.projects.filter(function (c) { return !M.offP[c]; });
+    if (M.names.some(function (n) { return M.offN[n]; })) q.people = M.names.filter(function (n) { return !M.offN[n]; });
+    return q;
+  }
+  function mailShow() {
+    var M = S.mail, q = mailReq();
+    if (!q.projects.length) { toast("Виберіть хоча б один проєкт", true); return; }
+    if (q.people && !q.people.length) { toast("Виберіть хоча б одного експерта", true); return; }
+    run(api("mailPreview", q)).then(function (res) {
+      if (res) {
+        M.prev = { q: q, res: res };
+        if (!q.people) { var seen = {}; res.people.forEach(function (b) { b.people.forEach(function (n) { seen[n] = 1; }); }); M.names = Object.keys(seen).sort(uk); }
+      }
+      if (S.tab === "mail") keepScroll(render);
+    });
+  }
+  function mailSend(toMe) {
+    var M = S.mail, p = M.prev, l = mailLead();
+    if (!p || !l) return;
+    if (!toMe && !confirm("Надіслати лист?\nКому: " + l.name + " <" + p.res.to + ">" + (p.res.cc ? "\nКопія: " + p.res.cc : "") + "\nТема: " + p.res.subject)) return;
+    var q = { toMe: !!toMe }; Object.keys(p.q).forEach(function (k) { q[k] = p.q[k]; });
+    run(api("mailSend", q), toMe ? "Надіслано Вам" : "Лист надіслано").then(function (res) {
+      if (res) { if (!toMe) M.sent[l.email] = true; if (M.list && M.list.quota) M.list.quota = Math.max(0, M.list.quota - (res.cc ? 2 : 1)); }
+      if (S.tab === "mail") keepScroll(render);
+    });
+  }
+  function mailMonthSel(id, label, cur) {
+    var t = String(D.today || "").split("-"), y = +t[0], m = +t[1], o = "";
+    for (var i = -2; i <= 21; i++) { var k = y * 12 + m - 1 + i, yy = Math.floor(k / 12), mm = k % 12 + 1, v = ymStr(yy, mm); o += '<option value="' + v + '"' + (v === cur ? " selected" : "") + '>' + MONTHS[mm - 1].toLowerCase() + " " + yy + '</option>'; }
+    return '<label>' + label + ' <select class="pick" id="' + id + '">' + o + '</select></label>';
+  }
+  function mailChecks(kind, names, off) {
+    return '<div class="mailchk">' + names.map(function (n) { return '<label><input type="checkbox" data-mail="' + kind + '" value="' + esc(n) + '"' + (off[n] ? "" : " checked") + '> ' + esc(n) + '</label>'; }).join("") + '</div>';
+  }
+  function viewMail() {
+    if (!S.mail) mailInit();
+    var M = S.mail;
+    if (!M.list) { if (!M.asked) setTimeout(mailLoad, 0); return '<div class="empty">Завантажую список керівників…</div>'; }
+    var l = mailLead();
+    var h = '<div class="block"><h2>Розсилка керівникам проєктів <small>бачите лише Ви</small></h2>' +
+      about("Лист керівникові про його проєкти: розпис годин і гонорарів експертів, бюджет, транші. Спершу перегляд, потім надсилання; сам по собі нічого не йде. Копія — Вам.") +
+      '<div class="mailset">' + mailMonthSel("mailFrom", "з", M.from) + mailMonthSel("mailTo", "по", M.to) +
+      '<label><input type="checkbox" id="mailTrial"' + (M.trial ? " checked" : "") + '> позначка «пробна розсилка»</label></div>' +
+      '<ul class="maillist">' + M.list.leads.map(function (x) {
+        return '<li><button type="button" class="mailto" data-act="maillead" data-v="' + esc(x.email) + '" aria-pressed="' + (x.email === M.lead) + '"><b>' + esc(x.name) + '</b> <small>' + esc(x.email) + '</small><span>' + esc(x.projects.join(", ")) + '</span>' +
+          (M.sent[x.email] ? '<em>надіслано</em>' : "") + '</button></li>';
+      }).join("") + '</ul>' +
+      (M.list.noAccess.length ? '<p class="warnline">Керівники, яких немає в аркуші «Доступ», — листа не отримають: ' + M.list.noAccess.map(function (x) { return esc(x.lead + " (" + x.projects.join(", ") + ")"); }).join("; ") + '.</p>' : "") +
+      (M.list.quota !== null && M.list.quota !== undefined ? '<p class="legend" style="padding:8px 12px 0">Сьогодні Google дозволяє надіслати ще листів (адресатів): ' + M.list.quota + '.</p>' : "") + '</div>';
+    if (!l) return h;
+    h += '<div class="block mailbox"><h2>' + esc(l.name) + ' <small>' + esc(l.email) + '</small></h2><div class="mailopt"><b>Проєкти</b>' + mailChecks("p", l.projects, M.offP) +
+      (M.names.length ? '<b>Експерти</b>' + mailChecks("n", M.names, M.offN) : "") +
+      (M.prev ? "" : '<button class="btn primary" type="button" data-act="mailshow">Показати лист</button>') + '</div>';
+    if (M.prev) {
+      var r = M.prev.res;
+      h += '<div class="mailhead"><div><small>Кому</small> ' + esc(r.to) + '</div>' + (r.cc ? '<div><small>Копія</small> ' + esc(r.cc) + '</div>' : "") + '<div><small>Тема</small> ' + esc(r.subject) + '</div></div>' +
+        (r.html.length > 95000 ? '<p class="warnline">Лист завеликий: Gmail покаже його не повністю. Зменште період або зніміть частину проєктів.</p>' : "") +
+        '<iframe class="mailview" title="Перегляд листа" sandbox="" srcdoc="' + esc('<!doctype html><meta charset="utf-8"><body style="margin:12px">' + r.html) + '"></iframe>' +
+        '<div class="foot"><button class="btn" type="button" data-act="mailme">Надіслати лише мені</button><button class="btn good" type="button" data-act="mailsend">Надіслати керівникові</button>' +
+        (M.sent[l.email] ? '<small class="salnote">Лист цій людині вже надіслано.</small>' : "") + '</div>';
+    }
+    return h + '</div>';
+  }
+
   function keepScroll(fn) { var y = window.scrollY, tw = document.querySelector(".budt") && document.querySelector(".budt").parentNode, x = tw ? tw.scrollLeft : 0; fn(); var tw2 = document.querySelector(".budt") && document.querySelector(".budt").parentNode; if (tw2) tw2.scrollLeft = x; window.scrollTo(0, y); }
   // Після правки в «Місяці» — одразу показати, що зміниться в бюджеті проєкту
   function budRefresh(code) {
@@ -1421,7 +1546,8 @@
     return promise.then(function (res) {
       busy = false;
       if (!res || !res.ok) { toast(errText(res), true); saveBar(); return null; }
-      if (res.rows) mergeRows(res.rows);
+      if (Array.isArray(res.rows)) mergeRows(res.rows);
+      if (res.over) D.over = res.over;
       if (res.removed) D.rows = D.rows.filter(function (r) { return res.removed.indexOf(r[R.id]) < 0; });
       if (okMsg) toast(okMsg);
       return res;
@@ -1527,6 +1653,9 @@
       if (!leaveOk()) return;
       dirty = {}; mx = {}; S.fProject = ""; S.fPerson = ""; S.fDir = ""; S.fLead = act === "mineonly" ? (D.me.lead || "") : ""; render();
     }
+    else if (act === "maillead") { S.mail.lead = v; S.mail.offP = {}; S.mail.offN = {}; S.mail.names = []; S.mail.prev = null; keepScroll(render); }
+    else if (act === "mailshow") mailShow();
+    else if (act === "mailsend" || act === "mailme") mailSend(act === "mailme");
     else if (act === "nodir") { S.fDir = ""; render(); }
     else if (act === "diredit") { S.dirEdit = true; render(); }
     else if (act === "dircancel") { S.dirEdit = false; render(); }
@@ -1642,12 +1771,23 @@
     if (hi) hi.classList.toggle("dirty", !same);
     if (si) si.classList.toggle("dirty", !same);
     budRefresh(r[R.project]);
+    overRefresh();
     saveBar();
   }
 
   function onChange(e) {
     var t = e.target;
     if (t.classList && t.classList.contains("mx")) { mxRerender(); return; }
+    if (S.tab === "mail") {
+      var M = S.mail, kd = t.getAttribute("data-mail");
+      if (t.id === "mailFrom") { M.from = t.value; if (M.to < M.from) M.to = M.from; }
+      else if (t.id === "mailTo") { M.to = t.value; if (M.from > M.to) M.from = M.to; }
+      else if (t.id === "mailTrial") M.trial = t.checked;
+      else if (kd) (kd === "p" ? M.offP : M.offN)[t.value] = !t.checked;
+      else return;
+      if (kd !== "n" && t.id !== "mailTrial") { M.names = []; M.offN = {}; } // інший період чи проєкти — інші люди
+      M.prev = null; keepScroll(render); return;
+    }
     if (t.getAttribute("data-mxadd")) {
       var kk = t.getAttribute("data-mxadd") + "|" + (S.person || S.project);
       if (t.value) { S.mxAdd[kk] = (S.mxAdd[kk] || []).concat(t.value); render(); }
